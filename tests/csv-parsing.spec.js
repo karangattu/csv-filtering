@@ -211,4 +211,21 @@ test.describe('CSV Parsing Robustness', () => {
         const bobCells = page.locator('td').filter({ hasText: /^Bob/ });
         await expect(bobCells).toHaveCount(0);
     });
+
+    test('should handle CSV with long URL-like paths without crashing', async ({ page }) => {
+        const csvContent = [
+            'Name,Notes',
+            'Alice,"http://example.com' + '/a/b/c/d/e/f/g/h'.repeat(10) + '!"',
+            'Bob,"Regular note"'
+        ].join('\n');
+
+        await page.locator('input[type="file"]').setInputFiles({
+            name: 'redos_test.csv',
+            mimeType: 'text/csv',
+            buffer: Buffer.from(csvContent, 'utf-8'),
+        });
+
+        await page.waitForSelector('table');
+        await expect(page.locator('td').filter({ hasText: 'Alice' }).first()).toBeVisible();
+    });
 });

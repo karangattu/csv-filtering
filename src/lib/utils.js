@@ -672,7 +672,7 @@ export function detectDataQuality(data, types) {
 const SMART_TYPE_PATTERNS = {
     email: /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
     phone: /^[\+]?[(]?[0-9]{1,3}[)]?[-\s\.]?[(]?[0-9]{1,4}[)]?[-\s\.]?[0-9]{1,4}[-\s\.]?[0-9]{1,9}$/,
-    url: /^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})([\/\w \.-]*)*\/?$/i,
+    url: /^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})[\/\w \.-]*\/?$/i,
     currency: /^[$€£¥₹]?\s?-?\d{1,3}(,\d{3})*(\.\d{1,2})?$|^-?\d+(\.\d{1,2})?\s?[$€£¥₹]?$/,
     // Date formats: YYYY-MM-DD, MM/DD/YYYY, DD-MM-YYYY, with optional time HH:MM:SS AM/PM
     datetime: /^(\d{4}[-\/]\d{1,2}[-\/]\d{1,2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4})(\s+\d{1,2}:\d{2}(:\d{2})?\s*(AM|PM|am|pm)?)?$/,
