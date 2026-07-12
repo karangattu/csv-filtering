@@ -12,12 +12,11 @@ import { DataCleaningPanel } from './components/DataCleaningPanel';
 import { PivotTable } from './components/PivotTable';
 import { AnonymizePanel } from './components/AnonymizePanel';
 import { DecodePanel } from './components/DecodePanel';
-import { DownloadOptionsModal } from './components/DownloadOptionsModal';
 import { useFilter } from './hooks/useFilter';
 import { useDarkMode } from './hooks/useDarkMode';
 import { ToastProvider, useToast } from './hooks/useToast';
 import { detectColumnTypes, applyFilter, performJoin, detectSmartColumnTypes, cn } from './lib/utils';
-import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, BarChart3, ShieldCheck, Undo2, Redo2, Merge, Unlock } from 'lucide-react';
+import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, BarChart3, ShieldCheck, Undo2, Redo2, Unlock } from 'lucide-react';
 import Papa from 'papaparse';
 
 function AppContent() {
@@ -40,7 +39,6 @@ function AppContent() {
     const [isCleaningPanelOpen, setIsCleaningPanelOpen] = useState(false);
     const [isAnonymizePanelOpen, setIsAnonymizePanelOpen] = useState(false);
     const [isDecodePanelOpen, setIsDecodePanelOpen] = useState(false);
-    const [isDownloadOptionsOpen, setIsDownloadOptionsOpen] = useState(false);
 
     // Undo/Redo history state
     const [history, setHistory] = useState([]);
@@ -396,10 +394,6 @@ function AppContent() {
         handleDownload(decodedData, `${baseName}_decoded.csv`);
     }, [handleDownload, activeTable]);
 
-    const handleDownloadWithOptions = useCallback((combinedData) => {
-        handleDownload(combinedData, 'filtered_data.csv');
-    }, [handleDownload]);
-
     return (
         <div className={`min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col font-sans text-gray-900 dark:text-gray-100 transition-colors duration-300`}>
 
@@ -528,14 +522,6 @@ function AppContent() {
                             onDownload={handleDecodeDownload}
                         />
 
-                        <DownloadOptionsModal
-                            data={filteredData}
-                            columns={joinedData.columns}
-                            isOpen={isDownloadOptionsOpen}
-                            onClose={() => setIsDownloadOptionsOpen(false)}
-                            onDownload={handleDownloadWithOptions}
-                        />
-
                         {/* Action Bar */}
                         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                             <button
@@ -602,21 +588,12 @@ function AppContent() {
                                 </button>
 
                                 <button
-                                    onClick={() => setIsDownloadOptionsOpen(true)}
-                                    disabled={filteredData.length === 0}
-                                    className="flex items-center gap-2 bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white px-4 py-2 rounded-lg font-medium shadow-lg shadow-green-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                    <Merge size={18} />
-                                    Combine & Download
-                                </button>
-
-                                <button
                                     onClick={() => setIsAnonymizePanelOpen(true)}
                                     disabled={filteredData.length === 0}
                                     className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white px-4 py-2 rounded-lg font-medium shadow-lg shadow-orange-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                     <ShieldCheck size={18} />
-                                    Anonymize & Download
+                                    Combine & Anonymize
                                 </button>
 
                                 <button

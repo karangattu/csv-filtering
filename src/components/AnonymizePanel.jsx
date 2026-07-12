@@ -273,8 +273,8 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                             <Shield className="text-white" size={24} />
                         </div>
                         <div>
-                            <h2 id="anonymize-panel-title" className="text-xl font-bold text-white">Anonymize Columns</h2>
-                            <p className="text-white/80 text-sm">Protect sensitive data before downloading</p>
+                            <h2 id="anonymize-panel-title" className="text-xl font-bold text-white">Combine & Anonymize</h2>
+                            <p className="text-white/80 text-sm">Merge columns and protect sensitive data before downloading</p>
                         </div>
                     </div>
                     <button
@@ -527,7 +527,7 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                             className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white px-5 py-2 rounded-lg font-medium shadow-lg shadow-orange-500/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             <Download size={18} />
-                            Download Anonymized CSV
+                            Download CSV
                         </button>
                     </div>
                 </div>
