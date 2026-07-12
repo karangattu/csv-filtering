@@ -7,7 +7,6 @@ test.setTimeout(60000);
 test.describe('CSV Anonymization Feature', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should show anonymize button after uploading CSV', async ({ page }) => {

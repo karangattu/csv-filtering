@@ -8,7 +8,6 @@ test.setTimeout(60000);
 test.describe('CSV Filtering App', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
   });
 
   test('should load the app and show upload zone', async ({ page }) => {

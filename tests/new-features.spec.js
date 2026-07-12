@@ -11,7 +11,6 @@ test.setTimeout(60000);
 test.describe('Undo/Redo Feature', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should show undo/redo buttons in header when data is loaded', async ({ page }) => {
@@ -88,7 +87,6 @@ test.describe('Undo/Redo Feature', () => {
 test.describe('Accessibility Features', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should have skip-to-content link that becomes visible on focus', async ({ page }) => {
@@ -175,7 +173,6 @@ test.describe('Accessibility Features', () => {
 test.describe('Column Management Features', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should show column visibility dropdown with freeze option', async ({ page }) => {
@@ -278,7 +275,6 @@ test.describe('Column Management Features', () => {
 test.describe('Join Type Features', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should show join type selector when configuring joins', async ({ page }) => {
@@ -377,7 +373,6 @@ test.describe('Join Type Features', () => {
 test.describe('Data Cleaning Panel Accessibility', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should have proper dialog attributes', async ({ page }) => {
@@ -423,7 +418,6 @@ test.describe('Data Cleaning Panel Accessibility', () => {
 test.describe('Navigation Guard', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should confirm before navigating back when data is loaded', async ({ page }) => {
@@ -446,7 +440,6 @@ test.describe('Navigation Guard', () => {
 test.describe('Table Manager Accessibility', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should have proper aria attributes on table tabs', async ({ page }) => {

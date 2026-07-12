@@ -7,7 +7,6 @@ test.setTimeout(60000);
 test.describe('Cipher Encode & Decode Feature', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should show decode button after uploading CSV', async ({ page }) => {

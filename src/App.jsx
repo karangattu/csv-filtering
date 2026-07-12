@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useDeferredValue, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { FileUpload } from './components/FileUpload';
 import { DataTable } from './components/DataTable';
 import { FilterGroup } from './components/FilterGroup';
@@ -16,122 +16,124 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { useFilter } from './hooks/useFilter';
 import { useDarkMode } from './hooks/useDarkMode';
 import { ToastProvider, useToast } from './hooks/useToast';
-import { useDataWorker, WORKER_FILTER_THRESHOLD } from './hooks/useDataWorker';
-import { detectColumnTypes, applyFilter, performJoin, detectSmartColumnTypes, cn } from './lib/utils';
-import { getMaxHistoryDepth, shouldSkipHistory, MAX_JOIN_RESULT_ROWS } from './lib/memory';
-import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, ShieldCheck, Undo2, Redo2, Unlock } from 'lucide-react';
+import { useTables } from './hooks/useTables';
+import { useHistory } from './hooks/useHistory';
+import { useJoinedData } from './hooks/useJoinedData';
+import { cn } from './lib/utils';
+import {
+    Filter,
+    Download,
+    LayoutGrid,
+    Table as TableIcon,
+    Grid3X3,
+    Shield,
+    Sparkles,
+    ShieldCheck,
+    Undo2,
+    Redo2,
+    Unlock,
+} from 'lucide-react';
 import Papa from 'papaparse';
 
 function AppContent() {
-    // Multi-table state: { tableName: { data: [], types: {}, smartTypes: {} } }
-    const [tables, setTables] = useState({});
-    const [activeTable, setActiveTable] = useState(null);
-    const [activeTab, setActiveTab] = useState('table'); // 'table' | 'charts' | 'pivot'
-
-    // Join configuration state
-    const [joins, setJoins] = useState([]);
+    const [activeTab, setActiveTab] = useState('table');
     const [isJoinConfigOpen, setIsJoinConfigOpen] = useState(false);
-    const [isAddingTable, setIsAddingTable] = useState(false);
     const [isCaseSensitive, setIsCaseSensitive] = useState(false);
-    const [tableAliases, setTableAliases] = useState({});
     const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
 
-    // Premium features state
     const [isStatsOpen, setIsStatsOpen] = useState(false);
     const [isQualityPanelOpen, setIsQualityPanelOpen] = useState(false);
     const [isCleaningPanelOpen, setIsCleaningPanelOpen] = useState(false);
     const [isAnonymizePanelOpen, setIsAnonymizePanelOpen] = useState(false);
     const [isDecodePanelOpen, setIsDecodePanelOpen] = useState(false);
 
-    // Undo/Redo history state (depth adapts to table size — full snapshots are expensive)
-    const [history, setHistory] = useState([]);
-    const [historyIndex, setHistoryIndex] = useState(-1);
-
     const { filterTree, addCondition, addGroup, removeNode, updateNode, setFilterTree } = useFilter();
     const { theme, toggleTheme } = useDarkMode();
     const { toast } = useToast();
-    const { run: runWorker } = useDataWorker();
+
+    const {
+        tables,
+        activeTable,
+        setActiveTable,
+        joins,
+        setJoins,
+        tableAliases,
+        setTableAliases,
+        isAddingTable,
+        setIsAddingTable,
+        tableNames,
+        hasData,
+        addTable,
+        removeTable,
+        updateTableData,
+        clearAllTables,
+    } = useTables();
+
+    const onRestore = useCallback(
+        (tableName, data) => {
+            updateTableData(tableName, data);
+        },
+        [updateTableData]
+    );
+
+    const onSkipHistory = useCallback(
+        (message) => {
+            toast.warning(message);
+        },
+        [toast]
+    );
+
+    const onHistoryInfo = useCallback(
+        (message) => {
+            toast.info(message);
+        },
+        [toast]
+    );
+
+    const { canUndo, canRedo, saveToHistory, undo, redo, clearHistory } = useHistory({
+        onRestore,
+        onSkip: onSkipHistory,
+        onInfo: onHistoryInfo,
+    });
+
+    const onJoinError = useCallback(
+        (message) => {
+            toast.error(message);
+        },
+        [toast]
+    );
+
+    const onJoinWarning = useCallback(
+        (message) => {
+            toast.warning(message);
+        },
+        [toast]
+    );
+
+    const {
+        joinedData,
+        filteredData,
+        isFiltering,
+        allColumnsWithTables,
+        allTypesWithTables,
+        columnUniqueValues,
+        displayTypes,
+        displayColumns,
+    } = useJoinedData({
+        tables,
+        tableNames,
+        joins,
+        activeTable,
+        tableAliases,
+        filterTree,
+        isCaseSensitive,
+        onError: onJoinError,
+        onWarning: onJoinWarning,
+    });
+
+    const shouldConfirmLeave = hasData || isAddingTable;
     const shouldConfirmLeaveRef = useRef(false);
     const popstateHandlerRef = useRef(null);
-    const joinTruncateToastRef = useRef(null);
-
-    const tableNames = useMemo(() => Object.keys(tables), [tables]);
-    const hasData = tableNames.length > 0;
-    const shouldConfirmLeave = hasData || isAddingTable;
-
-    const canUndo = historyIndex >= 0;
-    const canRedo = historyIndex < history.length - 1;
-
-    // Save state to history with adaptive depth / skip for huge tables
-    const saveToHistory = useCallback((tableName, oldData, newData, operation) => {
-        const rowCount = Math.max(oldData?.length || 0, newData?.length || 0);
-
-        if (shouldSkipHistory(rowCount)) {
-            toast.warning(
-                'Undo history skipped for this change (table too large). Export before making more edits if you need a backup.'
-            );
-            return;
-        }
-
-        const maxDepth = getMaxHistoryDepth(rowCount);
-        const historyEntry = {
-            tableName,
-            oldData,
-            newData,
-            operation,
-            timestamp: Date.now(),
-        };
-
-        setHistory((prev) => {
-            const newHistory = prev.slice(0, historyIndex + 1);
-            newHistory.push(historyEntry);
-            if (newHistory.length > maxDepth) {
-                return newHistory.slice(-maxDepth);
-            }
-            return newHistory;
-        });
-        setHistoryIndex((prev) => Math.min(prev + 1, maxDepth - 1));
-    }, [historyIndex, toast]);
-
-    // Undo function
-    const handleUndo = useCallback(() => {
-        if (!canUndo) return;
-
-        const entry = history[historyIndex];
-        const { tableName, oldData } = entry;
-
-        if (tables[tableName]) {
-            const types = detectColumnTypes(oldData);
-            const smartTypes = detectSmartColumnTypes(oldData);
-            setTables(prev => ({
-                ...prev,
-                [tableName]: { data: oldData, types, smartTypes }
-            }));
-        }
-
-        setHistoryIndex(prev => prev - 1);
-        toast.info('Undo: Reverted changes');
-    }, [canUndo, history, historyIndex, tables, toast]);
-
-    // Redo function
-    const handleRedo = useCallback(() => {
-        if (!canRedo) return;
-
-        const entry = history[historyIndex + 1];
-        const { tableName, newData } = entry;
-
-        if (tables[tableName]) {
-            const types = detectColumnTypes(newData);
-            const smartTypes = detectSmartColumnTypes(newData);
-            setTables(prev => ({
-                ...prev,
-                [tableName]: { data: newData, types, smartTypes }
-            }));
-        }
-
-        setHistoryIndex(prev => prev + 1);
-        toast.info('Redo: Reapplied changes');
-    }, [canRedo, history, historyIndex, tables, toast]);
 
     const handleConfirmLeave = useCallback(() => {
         setShowLeaveConfirm(false);
@@ -146,29 +148,23 @@ function AppContent() {
         setShowLeaveConfirm(false);
     }, []);
 
-    // Keyboard shortcuts for undo/redo
     useEffect(() => {
         const handleKeyDown = (e) => {
-            // Don't trigger if user is typing in an input/textarea
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) {
                 return;
             }
-
-            // Ctrl+Z or Cmd+Z for undo
             if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
                 e.preventDefault();
-                handleUndo();
+                undo();
             }
-            // Ctrl+Y or Cmd+Shift+Z for redo
             if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) {
                 e.preventDefault();
-                handleRedo();
+                redo();
             }
         };
-
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [handleUndo, handleRedo]);
+    }, [undo, redo]);
 
     useEffect(() => {
         shouldConfirmLeaveRef.current = shouldConfirmLeave;
@@ -208,180 +204,9 @@ function AppContent() {
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [showLeaveConfirm]);
 
-    // Compute joined data when joins are configured (capped to protect memory)
-    const joinedData = useMemo(() => {
-        if (tableNames.length === 0) {
-            return { data: [], types: {}, columns: [], smartTypes: {}, truncated: false };
-        }
-
-        if (joins.length > 0 && tableNames.length >= 2) {
-            try {
-                const result = performJoin(tables, joins, tableAliases);
-                return {
-                    ...result,
-                    smartTypes: detectSmartColumnTypes(result.data),
-                };
-            } catch (err) {
-                console.error('Join failed:', err);
-                return {
-                    data: [],
-                    types: {},
-                    columns: [],
-                    smartTypes: {},
-                    truncated: false,
-                    error: err?.message || 'Join failed',
-                };
-            }
-        }
-
-        // No joins configured - use active table data
-        if (activeTable && tables[activeTable]) {
-            const table = tables[activeTable];
-            return {
-                data: table.data,
-                types: table.types,
-                columns: table.data.length > 0 ? Object.keys(table.data[0]) : [],
-                smartTypes: table.smartTypes || {},
-                truncated: false,
-            };
-        }
-
-        return { data: [], types: {}, columns: [], smartTypes: {}, truncated: false };
-    }, [tables, joins, activeTable, tableNames, tableAliases]);
-
-    // Surface join truncation / failures once per join config change
-    useEffect(() => {
-        if (joinedData.error) {
-            toast.error(`Join failed: ${joinedData.error}`);
-            return;
-        }
-        if (joinedData.truncated) {
-            const key = `${joins.length}:${joinedData.data.length}:${joinedData.totalBeforeCap}`;
-            if (joinTruncateToastRef.current !== key) {
-                joinTruncateToastRef.current = key;
-                toast.warning(
-                    `Join result truncated to ${MAX_JOIN_RESULT_ROWS.toLocaleString()} rows to protect browser memory. ` +
-                        `Refine join keys or filter source tables first.`
-                );
-            }
-        } else {
-            joinTruncateToastRef.current = null;
-        }
-    }, [joinedData.truncated, joinedData.totalBeforeCap, joinedData.data.length, joinedData.error, joins.length, toast]);
-
-    const allColumnsWithTables = useMemo(() => {
-        const cols = [];
-        tableNames.forEach(tableName => {
-            const tableData = tables[tableName]?.data;
-            const alias = tableAliases[tableName] || tableName;
-            if (tableData && tableData.length > 0) {
-                Object.keys(tableData[0]).forEach(col => {
-                    cols.push({ table: tableName, column: col, fullName: `${alias}.${col}` });
-                });
-            }
-        });
-        return cols;
-    }, [tables, tableNames, tableAliases]);
-
-    const allTypesWithTables = useMemo(() => {
-        const types = {};
-        tableNames.forEach(tableName => {
-            const tableTypes = tables[tableName]?.types || {};
-            const alias = tableAliases[tableName] || tableName;
-            Object.entries(tableTypes).forEach(([col, type]) => {
-                types[`${alias}.${col}`] = type;
-            });
-        });
-        return types;
-    }, [tables, tableNames, tableAliases]);
-
-    const deferredJoinedData = useDeferredValue(joinedData, { timeoutMs: 200 });
-
-    const columnUniqueValues = useMemo(() => {
-        const data = deferredJoinedData.data;
-        if (!data || data.length === 0) return {};
-
-        const uniqueVals = {};
-        const columns = deferredJoinedData.columns;
-        const MAX_SAMPLE_SIZE = 1000;
-        const MAX_UNIQUE_VALUES = 100;
-        const sampleData = data.length > MAX_SAMPLE_SIZE ? data.slice(0, MAX_SAMPLE_SIZE) : data;
-
-        for (let i = 0; i < columns.length; i++) {
-            const col = columns[i];
-            const valuesSet = new Set();
-            let reachedLimit = false;
-
-            for (let j = 0; j < sampleData.length && !reachedLimit; j++) {
-                const val = sampleData[j][col];
-                if (val !== null && val !== undefined) {
-                    valuesSet.add(String(val));
-                    if (valuesSet.size >= MAX_UNIQUE_VALUES) {
-                        reachedLimit = true;
-                    }
-                }
-            }
-
-            uniqueVals[col] = Array.from(valuesSet).sort((a, b) => a.localeCompare(b));
-        }
-
-        return uniqueVals;
-    }, [deferredJoinedData.data, deferredJoinedData.columns]);
-
-    const handleDataLoaded = useCallback((newData, tableName) => {
-        const types = detectColumnTypes(newData);
-        const smartTypes = detectSmartColumnTypes(newData);
-        setTables(prev => ({
-            ...prev,
-            [tableName]: { data: newData, types, smartTypes }
-        }));
-        setTableAliases(prev => {
-            if (prev[tableName]) return prev;
-            const tableCount = Object.keys(prev).length;
-            const baseName = tableName.replace(/\.(csv|xlsx?|json)$/i, '').replace(/[^a-zA-Z0-9]/g, '_');
-            const alias = baseName.length <= 6 ? baseName : `t${tableCount + 1}`;
-            return { ...prev, [tableName]: alias };
-        });
-        setActiveTable(prev => prev || tableName);
-        setIsAddingTable(false);
-    }, []);
-
-    const handleRemoveTable = useCallback((tableName) => {
-        setTables(prev => {
-            const newTables = { ...prev };
-            delete newTables[tableName];
-            return newTables;
-        });
-        setTableAliases(prev => {
-            const newAliases = { ...prev };
-            delete newAliases[tableName];
-            return newAliases;
-        });
-        setActiveTable(prev => {
-            if (prev === tableName) {
-                const remaining = Object.keys(tables).filter(t => t !== tableName);
-                return remaining[0] || null;
-            }
-            return prev;
-        });
-        setJoins(prev => prev.filter(j => j.leftTable !== tableName && j.rightTable !== tableName));
-    }, [tables]);
-
-    const handleClearAll = useCallback(() => {
-        setTables({});
-        setActiveTable(null);
-        setJoins([]);
-        setTableAliases({});
-        setHistory([]);
-        setHistoryIndex(-1);
-        setFilterTree({ id: 'root', type: 'group', logic: 'AND', children: [] });
-    }, [setFilterTree]);
-
-    // Global error handlers → toast (render crashes still need ErrorBoundary)
     useEffect(() => {
         const onError = (event) => {
             const message = event?.error?.message || event?.message || 'Unexpected error';
-            // Ignore noisy browser extensions / ResizeObserver loops
             if (typeof message === 'string' && message.includes('ResizeObserver')) return;
             toast.error(`Error: ${message}`);
         };
@@ -399,151 +224,82 @@ function AppContent() {
         };
     }, [toast]);
 
-    const deferredFilterTree = useDeferredValue(filterTree);
-    const deferredCaseSensitive = useDeferredValue(isCaseSensitive);
+    const handleDataLoaded = useCallback(
+        (newData, tableName) => {
+            addTable(newData, tableName);
+        },
+        [addTable]
+    );
 
-    // Sync path for small tables; worker path for large ones (keeps UI responsive)
-    const syncFilteredData = useMemo(() => {
-        if (joinedData.data.length === 0) return [];
-        if (joinedData.data.length >= WORKER_FILTER_THRESHOLD) return null; // handled async
-        try {
-            return joinedData.data.filter((row) =>
-                applyFilter(row, deferredFilterTree, deferredCaseSensitive)
-            );
-        } catch (err) {
-            console.error('Filter failed:', err);
-            return joinedData.data;
-        }
-    }, [joinedData.data, deferredFilterTree, deferredCaseSensitive]);
+    const handleClearAll = useCallback(() => {
+        clearAllTables();
+        clearHistory();
+        setFilterTree({ id: 'root', type: 'group', logic: 'AND', children: [] });
+    }, [clearAllTables, clearHistory, setFilterTree]);
 
-    const [workerFilteredData, setWorkerFilteredData] = useState(null);
-    const [isFiltering, setIsFiltering] = useState(false);
-    const filterRequestIdRef = useRef(0);
+    const handleCleaningApply = useCallback(
+        (cleanedData) => {
+            if (!activeTable || !tables[activeTable]) return;
+            saveToHistory(activeTable, tables[activeTable].data, cleanedData, 'Data Cleaning');
+            updateTableData(activeTable, cleanedData);
+            setIsCleaningPanelOpen(false);
+        },
+        [activeTable, tables, saveToHistory, updateTableData]
+    );
 
-    useEffect(() => {
-        if (joinedData.data.length === 0) {
-            setWorkerFilteredData([]);
-            setIsFiltering(false);
-            return;
-        }
-
-        if (joinedData.data.length < WORKER_FILTER_THRESHOLD) {
-            setWorkerFilteredData(null);
-            setIsFiltering(false);
-            return;
-        }
-
-        const requestId = ++filterRequestIdRef.current;
-        setIsFiltering(true);
-
-        let cancelled = false;
-
-        const run = async () => {
-            try {
-                const result = await runWorker('filter', {
-                    data: joinedData.data,
-                    filterTree: deferredFilterTree,
-                    isCaseSensitive: deferredCaseSensitive,
-                });
-                if (!cancelled && filterRequestIdRef.current === requestId) {
-                    setWorkerFilteredData(result);
-                }
-            } catch {
-                // Fallback to main thread if worker unavailable / failed
-                if (!cancelled && filterRequestIdRef.current === requestId) {
-                    try {
-                        setWorkerFilteredData(
-                            joinedData.data.filter((row) =>
-                                applyFilter(row, deferredFilterTree, deferredCaseSensitive)
-                            )
-                        );
-                    } catch (err) {
-                        console.error('Filter failed:', err);
-                        setWorkerFilteredData(joinedData.data);
-                    }
-                }
-            } finally {
-                if (!cancelled && filterRequestIdRef.current === requestId) {
-                    setIsFiltering(false);
-                }
+    const handleDownload = useCallback(
+        (dataToDownload = filteredData, filename = 'filtered_data.csv') => {
+            if (dataToDownload.length === 0) {
+                toast.warning('No data to download');
+                return;
             }
-        };
 
-        run();
-        return () => {
-            cancelled = true;
-        };
-    }, [joinedData.data, deferredFilterTree, deferredCaseSensitive, runWorker]);
+            const csv = Papa.unparse(dataToDownload);
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.setAttribute('download', filename);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
 
-    const filteredData =
-        joinedData.data.length >= WORKER_FILTER_THRESHOLD
-            ? (workerFilteredData ?? joinedData.data)
-            : (syncFilteredData ?? []);
+            toast.success(`Downloaded ${dataToDownload.length} rows to ${filename}`);
+        },
+        [filteredData, toast]
+    );
 
-    // Handle data cleaning updates with history tracking
-    const handleCleaningApply = useCallback((cleanedData) => {
-        if (!activeTable || !tables[activeTable]) return;
+    const handleAnonymizedDownload = useCallback(
+        (anonymizedData) => {
+            const baseName = activeTable ? activeTable.replace(/\.csv$/i, '') : 'data';
+            handleDownload(anonymizedData, `${baseName}_anonymized.csv`);
+        },
+        [handleDownload, activeTable]
+    );
 
-        // Save to history before applying changes
-        saveToHistory(activeTable, tables[activeTable].data, cleanedData, 'Data Cleaning');
+    const handleDecodeApply = useCallback(
+        (decodedData) => {
+            if (!activeTable || !tables[activeTable]) return;
+            saveToHistory(activeTable, tables[activeTable].data, decodedData, 'Decode Column');
+            updateTableData(activeTable, decodedData);
+            toast.success('Column decoded successfully');
+        },
+        [activeTable, tables, saveToHistory, updateTableData, toast]
+    );
 
-        const types = detectColumnTypes(cleanedData);
-        const smartTypes = detectSmartColumnTypes(cleanedData);
-        setTables(prev => ({
-            ...prev,
-            [activeTable]: { data: cleanedData, types, smartTypes }
-        }));
-        setIsCleaningPanelOpen(false);
-    }, [activeTable, tables, saveToHistory]);
-
-    const handleDownload = useCallback((dataToDownload = filteredData, filename = 'filtered_data.csv') => {
-        if (dataToDownload.length === 0) {
-            toast.warning('No data to download');
-            return;
-        }
-
-        const csv = Papa.unparse(dataToDownload);
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', filename);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-
-        toast.success(`Downloaded ${dataToDownload.length} rows to ${filename}`);
-    }, [filteredData, toast]);
-
-    const handleAnonymizedDownload = useCallback((anonymizedData) => {
-        const baseName = activeTable ? activeTable.replace(/\.csv$/i, '') : 'data';
-        handleDownload(anonymizedData, `${baseName}_anonymized.csv`);
-    }, [handleDownload, activeTable]);
-
-    const handleDecodeApply = useCallback((decodedData) => {
-        if (!activeTable || !tables[activeTable]) return;
-
-        saveToHistory(activeTable, tables[activeTable].data, decodedData, 'Decode Column');
-
-        const types = detectColumnTypes(decodedData);
-        const smartTypes = detectSmartColumnTypes(decodedData);
-        setTables(prev => ({
-            ...prev,
-            [activeTable]: { data: decodedData, types, smartTypes }
-        }));
-        toast.success('Column decoded successfully');
-    }, [activeTable, tables, saveToHistory, toast]);
-
-    const handleDecodeDownload = useCallback((decodedData) => {
-        const baseName = activeTable ? activeTable.replace(/\.csv$/i, '') : 'data';
-        handleDownload(decodedData, `${baseName}_decoded.csv`);
-    }, [handleDownload, activeTable]);
+    const handleDecodeDownload = useCallback(
+        (decodedData) => {
+            const baseName = activeTable ? activeTable.replace(/\.csv$/i, '') : 'data';
+            handleDownload(decodedData, `${baseName}_decoded.csv`);
+        },
+        [handleDownload, activeTable]
+    );
 
     return (
-        <div className={`min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col font-sans text-gray-900 dark:text-gray-100 transition-colors duration-300`}>
-
-            {/* Skip to content link for accessibility */}
+        <div
+            className={`min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col font-sans text-gray-900 dark:text-gray-100 transition-colors duration-300`}
+        >
             <a
                 href="#main-content"
                 className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-blue-600 focus:text-white focus:rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400"
@@ -551,8 +307,10 @@ function AppContent() {
                 Skip to main content
             </a>
 
-            {/* Header */}
-            <header className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-8 py-4 sticky top-0 z-10 transition-colors" role="banner">
+            <header
+                className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-8 py-4 sticky top-0 z-10 transition-colors"
+                role="banner"
+            >
                 <div className="max-w-7xl mx-auto flex items-center justify-between">
                     <div className="flex items-center gap-3">
                         <div className="bg-blue-600 p-2 rounded-lg shadow-lg shadow-blue-500/30" aria-hidden="true">
@@ -563,11 +321,10 @@ function AppContent() {
                         </h1>
                     </div>
                     <div className="flex items-center gap-2">
-                        {/* Undo/Redo Buttons */}
                         {hasData && (
                             <div className="flex items-center gap-1 mr-2 border-r border-gray-200 dark:border-gray-700 pr-3">
                                 <button
-                                    onClick={handleUndo}
+                                    onClick={undo}
                                     disabled={!canUndo}
                                     className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:disabled:hover:bg-transparent transition-colors"
                                     aria-label="Undo (Ctrl+Z)"
@@ -576,7 +333,7 @@ function AppContent() {
                                     <Undo2 size={18} />
                                 </button>
                                 <button
-                                    onClick={handleRedo}
+                                    onClick={redo}
                                     disabled={!canRedo}
                                     className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-700 dark:hover:text-gray-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:disabled:hover:bg-transparent transition-colors"
                                     aria-label="Redo (Ctrl+Y)"
@@ -592,8 +349,6 @@ function AppContent() {
             </header>
 
             <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto p-8 space-y-8" role="main">
-
-                {/* Upload Section - Show when no tables or adding new */}
                 {(!hasData || isAddingTable) && (
                     <div className="max-w-2xl mx-auto mt-20 animate-in fade-in slide-in-from-bottom-5 duration-500">
                         {isAddingTable && (
@@ -610,34 +365,32 @@ function AppContent() {
 
                 {hasData && !isAddingTable && (
                     <div className="space-y-6 animate-in fade-in duration-500">
-
-                        {/* Table Manager */}
                         <TableManager
                             tables={tables}
                             activeTable={activeTable}
                             onSelectTable={setActiveTable}
-                            onRemoveTable={handleRemoveTable}
+                            onRemoveTable={removeTable}
                             onAddTable={() => setIsAddingTable(true)}
                             onOpenJoinConfig={() => setIsJoinConfigOpen(true)}
                         />
 
-                        {/* Join Configuration Modal */}
                         {isJoinConfigOpen && (
-                            <JoinConfig
-                                tables={tables}
-                                joins={joins}
-                                onUpdateJoins={setJoins}
-                                tableAliases={tableAliases}
-                                onUpdateAliases={setTableAliases}
-                                onClose={() => setIsJoinConfigOpen(false)}
-                            />
+                            <ErrorBoundary compact title="Join config crashed" resetKeys={[isJoinConfigOpen]}>
+                                <JoinConfig
+                                    tables={tables}
+                                    joins={joins}
+                                    onUpdateJoins={setJoins}
+                                    tableAliases={tableAliases}
+                                    onUpdateAliases={setTableAliases}
+                                    onClose={() => setIsJoinConfigOpen(false)}
+                                />
+                            </ErrorBoundary>
                         )}
 
-                        {/* Premium Feature Modals — each isolated so one crash doesn't take down the app */}
                         <ErrorBoundary compact title="Data Quality panel crashed" resetKeys={[isQualityPanelOpen]}>
                             <DataQualityPanel
                                 data={filteredData}
-                                types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                types={displayTypes}
                                 isOpen={isQualityPanelOpen}
                                 onClose={() => setIsQualityPanelOpen(false)}
                             />
@@ -676,7 +429,6 @@ function AppContent() {
                             />
                         </ErrorBoundary>
 
-                        {/* Action Bar */}
                         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                             <button
                                 onClick={handleClearAll}
@@ -686,14 +438,12 @@ function AppContent() {
                             </button>
 
                             <div className="flex items-center gap-3 flex-wrap justify-center">
-                                {/* Join Status */}
                                 {joins.length > 0 && (
                                     <div className="text-xs bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 px-3 py-1.5 rounded-full font-medium">
                                         {joins.length} join{joins.length > 1 ? 's' : ''} active
                                     </div>
                                 )}
 
-                                {/* Premium Feature Buttons */}
                                 <button
                                     onClick={() => setIsQualityPanelOpen(true)}
                                     className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded-lg text-xs font-medium hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-colors"
@@ -710,7 +460,6 @@ function AppContent() {
                                     Clean Data
                                 </button>
 
-                                {/* View Toggles */}
                                 <div className="bg-white dark:bg-gray-800 p-1 rounded-lg border border-gray-200 dark:border-gray-700 flex items-center">
                                     <button
                                         onClick={() => setActiveTab('table')}
@@ -761,19 +510,21 @@ function AppContent() {
                             </div>
                         </div>
 
-                        {/* Column Statistics Panel */}
                         {activeTab === 'table' && (
-                            <ErrorBoundary compact title="Statistics crashed" resetKeys={[activeTable, filteredData.length]}>
+                            <ErrorBoundary
+                                compact
+                                title="Statistics crashed"
+                                resetKeys={[activeTable, filteredData.length]}
+                            >
                                 <ColumnStatistics
                                     data={filteredData}
-                                    types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                    types={displayTypes}
                                     isOpen={isStatsOpen}
                                     onToggle={() => setIsStatsOpen(!isStatsOpen)}
                                 />
                             </ErrorBoundary>
                         )}
 
-                        {/* Filter Builder */}
                         <section className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden transition-colors">
                             <div className="bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700 px-6 py-4 flex items-center justify-between">
                                 <h2 className="font-semibold text-gray-700 dark:text-gray-200 flex items-center gap-2">
@@ -785,14 +536,19 @@ function AppContent() {
                                         type="button"
                                         onClick={() => setIsCaseSensitive(!isCaseSensitive)}
                                         className={cn(
-                                            "text-xs px-2 py-1 rounded border transition-colors flex items-center gap-1.5 font-medium",
+                                            'text-xs px-2 py-1 rounded border transition-colors flex items-center gap-1.5 font-medium',
                                             isCaseSensitive
-                                                ? "bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-900/40 dark:border-blue-800 dark:text-blue-300"
-                                                : "bg-white border-gray-200 text-gray-500 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
+                                                ? 'bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-900/40 dark:border-blue-800 dark:text-blue-300'
+                                                : 'bg-white border-gray-200 text-gray-500 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'
                                         )}
                                         title="Match Case Sensitivity"
                                     >
-                                        <div className={cn("w-2 h-2 rounded-full", isCaseSensitive ? "bg-blue-500" : "bg-gray-300 dark:bg-gray-600")} />
+                                        <div
+                                            className={cn(
+                                                'w-2 h-2 rounded-full',
+                                                isCaseSensitive ? 'bg-blue-500' : 'bg-gray-300 dark:bg-gray-600'
+                                            )}
+                                        />
                                         Match Case
                                     </button>
                                     <div className="text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 px-3 py-1 rounded border border-gray-200 dark:border-gray-700">
@@ -812,8 +568,8 @@ function AppContent() {
                             <div className="p-6">
                                 <FilterGroup
                                     node={filterTree}
-                                    columns={joins.length > 0 ? allColumnsWithTables.map(c => c.fullName) : joinedData.columns}
-                                    types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                    columns={displayColumns}
+                                    types={displayTypes}
                                     addCondition={addCondition}
                                     addGroup={addGroup}
                                     removeNode={removeNode}
@@ -823,7 +579,6 @@ function AppContent() {
                             </div>
                         </section>
 
-                        {/* Content Area — isolated per view */}
                         <section className="animate-in fade-in slide-in-from-bottom-2 duration-300">
                             <ErrorBoundary
                                 title={
@@ -839,20 +594,20 @@ function AppContent() {
                                 {activeTab === 'table' ? (
                                     <DataTable
                                         data={filteredData}
-                                        types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                        types={displayTypes}
                                         smartTypes={joinedData.smartTypes}
                                     />
                                 ) : activeTab === 'charts' ? (
                                     <ChartsView
                                         data={filteredData}
                                         columns={joinedData.columns}
-                                        types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                        types={displayTypes}
                                     />
                                 ) : (
                                     <PivotTable
                                         data={filteredData}
                                         columns={joinedData.columns}
-                                        types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                        types={displayTypes}
                                     />
                                 )}
                             </ErrorBoundary>
@@ -860,6 +615,7 @@ function AppContent() {
                     </div>
                 )}
             </main>
+
             {showLeaveConfirm && (
                 <div
                     className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 animate-in fade-in duration-200"
@@ -869,7 +625,10 @@ function AppContent() {
                 >
                     <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-md mx-4 overflow-hidden animate-in zoom-in-95 duration-200">
                         <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-                            <h2 id="leave-confirm-title" className="text-lg font-semibold text-gray-800 dark:text-gray-100">
+                            <h2
+                                id="leave-confirm-title"
+                                className="text-lg font-semibold text-gray-800 dark:text-gray-100"
+                            >
                                 Leave this page?
                             </h2>
                         </div>

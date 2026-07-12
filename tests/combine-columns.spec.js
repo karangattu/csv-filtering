@@ -7,7 +7,6 @@ test.setTimeout(60000);
 test.describe('Combine & Anonymize Feature - Combine Columns', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should show combine & anonymize button after uploading CSV', async ({ page }) => {

@@ -6,7 +6,6 @@ test.setTimeout(60000);
 test.describe('CSV Parsing Robustness', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
     });
 
     test('should handle CSV with quoted column names', async ({ page }) => {
