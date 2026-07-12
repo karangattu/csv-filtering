@@ -4,46 +4,46 @@ import fs from 'fs';
 
 test.setTimeout(60000);
 
-test.describe('Combine & Download Feature', () => {
+test.describe('Combine & Anonymize Feature - Combine Columns', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
         await page.waitForLoadState('networkidle');
     });
 
-    test('should show combine & download button after uploading CSV', async ({ page }) => {
+    test('should show combine & anonymize button after uploading CSV', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await expect(page.getByRole('button', { name: /Combine & Download/i })).toBeVisible();
+        await expect(page.getByRole('button', { name: /Combine & Anonymize/i })).toBeVisible();
     });
 
-    test('should open download options modal when button is clicked', async ({ page }) => {
+    test('should open combine & anonymize panel when button is clicked', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
 
-        await expect(page.getByText('Merge columns with a delimiter before downloading')).toBeVisible();
+        await expect(page.getByText('Merge columns and protect sensitive data before downloading')).toBeVisible();
     });
 
-    test('should show combine columns section in download options modal', async ({ page }) => {
+    test('should show combine columns section in combine & anonymize panel', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Combine & Download/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         await expect(modal.getByText('Combine Columns')).toBeVisible();
         await expect(modal.getByRole('button', { name: /Add Rule/i })).toBeVisible();
     });
 
-    test('should add combine rule and show preview in download options modal', async ({ page }) => {
+    test('should add combine rule and show preview in combine & anonymize panel', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Combine & Download/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         await modal.getByRole('button', { name: /Add Rule/i }).click();
@@ -63,8 +63,8 @@ test.describe('Combine & Download Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Combine & Download/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         await modal.getByRole('button', { name: /Add Rule/i }).click();
@@ -74,15 +74,15 @@ test.describe('Combine & Download Feature', () => {
         await ruleContainer.getByRole('button', { name: 'category', exact: true }).click();
         await ruleContainer.locator('input[type="text"]').fill('combined_info');
 
-        await expect(modal.getByText(/1 combine rule will be applied/i)).toBeVisible();
+        await expect(modal.getByText(/1 combine rule.*applied/i)).toBeVisible();
     });
 
-    test('should download CSV with combined columns from download options modal', async ({ page }) => {
+    test('should download CSV with combined columns from combine & anonymize panel', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Combine & Download/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         await modal.getByRole('button', { name: /Add Rule/i }).click();
@@ -93,10 +93,10 @@ test.describe('Combine & Download Feature', () => {
         await ruleContainer.locator('input[type="text"]').fill('combined_info');
 
         const downloadPromise = page.waitForEvent('download');
-        await modal.getByRole('button', { name: 'Download Combined CSV' }).click();
+        await modal.getByRole('button', { name: 'Download CSV' }).click();
         const download = await downloadPromise;
 
-        expect(download.suggestedFilename()).toBe('filtered_data.csv');
+        expect(download.suggestedFilename()).toBe('guests_anonymized.csv');
 
         const downloadPath = await download.path();
         if (downloadPath) {
@@ -105,25 +105,25 @@ test.describe('Combine & Download Feature', () => {
         }
     });
 
-    test('should close download options modal when cancel is clicked', async ({ page }) => {
+    test('should close combine & anonymize panel when cancel is clicked', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
 
-        await expect(page.getByText('Merge columns with a delimiter before downloading')).toBeVisible();
+        await expect(page.getByText('Merge columns and protect sensitive data before downloading')).toBeVisible();
 
         await page.getByRole('button', { name: 'Cancel' }).click();
 
-        await expect(page.getByText('Merge columns with a delimiter before downloading')).not.toBeVisible();
+        await expect(page.getByText('Merge columns and protect sensitive data before downloading')).not.toBeVisible();
     });
 
     test('should allow custom delimiter for combined columns', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Combine & Download/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         await modal.getByRole('button', { name: /Add Rule/i }).click();

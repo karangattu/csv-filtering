@@ -110,7 +110,7 @@ test.describe('Accessibility Features', () => {
         await page.waitForSelector('table');
 
         // Open anonymize panel
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
 
         // Verify dialog role
         const dialog = page.locator('[role="dialog"]');
@@ -123,7 +123,7 @@ test.describe('Accessibility Features', () => {
         await page.waitForSelector('table');
 
         // Open anonymize panel
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
         await expect(page.locator('[role="dialog"]')).toBeVisible();
 
         // Press Escape

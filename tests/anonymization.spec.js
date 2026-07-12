@@ -15,24 +15,24 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(csvPath);
         await page.waitForSelector('table');
 
-        await expect(page.getByRole('button', { name: /Anonymize & Download/i })).toBeVisible();
+        await expect(page.getByRole('button', { name: /Combine & Anonymize/i })).toBeVisible();
     });
 
     test('should open anonymize panel when button is clicked', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
 
-        await expect(page.getByText('Anonymize Columns')).toBeVisible();
-        await expect(page.getByText('Protect sensitive data before downloading')).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Combine & Anonymize' })).toBeVisible();
+        await expect(page.getByText('Merge columns and protect sensitive data before downloading')).toBeVisible();
     });
 
     test('should detect and highlight sensitive columns (email)', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
         await page.waitForSelector('.fixed.inset-0');
 
         await expect(page.getByText('Sensitive Data Detected')).toBeVisible();
@@ -43,8 +43,8 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
@@ -59,8 +59,8 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
@@ -76,8 +76,8 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
@@ -90,8 +90,8 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
@@ -105,21 +105,21 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
         await page.waitForSelector('.fixed.inset-0');
 
-        await expect(page.getByText('Anonymize Columns')).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Combine & Anonymize' })).toBeVisible();
 
         await page.getByRole('button', { name: 'Cancel' }).click();
 
-        await expect(page.getByText('Anonymize Columns')).not.toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Combine & Anonymize' })).not.toBeVisible();
     });
 
     test('should use select all sensitive columns quick action', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
         await page.waitForSelector('.fixed.inset-0');
 
         await page.getByRole('button', { name: 'Select All Sensitive' }).click();
@@ -132,7 +132,7 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
         await page.waitForSelector('.fixed.inset-0');
 
         await page.getByRole('button', { name: 'Select All Sensitive' }).click();
@@ -146,14 +146,15 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
-        await page.waitForSelector('.fixed.inset-0');
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
+        await expect(modal).toBeVisible();
 
-        const nameCheckbox = page.locator('label').filter({ hasText: 'name' }).locator('input[type="checkbox"]');
+        const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
         await nameCheckbox.check();
 
         const downloadPromise = page.waitForEvent('download');
-        await page.getByRole('button', { name: 'Download Anonymized CSV' }).click();
+        await modal.getByRole('button', { name: 'Download CSV' }).click();
         const download = await downloadPromise;
 
         expect(download.suggestedFilename()).toBe('guests_anonymized.csv');
@@ -174,8 +175,8 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         await expect(modal.getByText('Combine Columns')).toBeVisible();
@@ -186,8 +187,8 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         await modal.getByRole('button', { name: /Add Rule/i }).click();
@@ -207,8 +208,8 @@ test.describe('CSV Anonymization Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
-        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
         await modal.getByRole('button', { name: /Add Rule/i }).click();
@@ -219,7 +220,7 @@ test.describe('CSV Anonymization Feature', () => {
         await ruleContainer.locator('input[type="text"]').fill('combined_info');
 
         const downloadPromise = page.waitForEvent('download');
-        await modal.getByRole('button', { name: 'Download Anonymized CSV' }).click();
+        await modal.getByRole('button', { name: 'Download CSV' }).click();
         const download = await downloadPromise;
 
         expect(download.suggestedFilename()).toBe('guests_anonymized.csv');
