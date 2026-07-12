@@ -11,12 +11,13 @@ import { DataQualityPanel } from './components/DataQualityPanel';
 import { DataCleaningPanel } from './components/DataCleaningPanel';
 import { PivotTable } from './components/PivotTable';
 import { AnonymizePanel } from './components/AnonymizePanel';
+import { DecodePanel } from './components/DecodePanel';
 import { DownloadOptionsModal } from './components/DownloadOptionsModal';
 import { useFilter } from './hooks/useFilter';
 import { useDarkMode } from './hooks/useDarkMode';
 import { ToastProvider, useToast } from './hooks/useToast';
 import { detectColumnTypes, applyFilter, performJoin, detectSmartColumnTypes, cn } from './lib/utils';
-import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, BarChart3, ShieldCheck, Undo2, Redo2, Merge } from 'lucide-react';
+import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, BarChart3, ShieldCheck, Undo2, Redo2, Merge, Unlock } from 'lucide-react';
 import Papa from 'papaparse';
 
 function AppContent() {
@@ -38,6 +39,7 @@ function AppContent() {
     const [isQualityPanelOpen, setIsQualityPanelOpen] = useState(false);
     const [isCleaningPanelOpen, setIsCleaningPanelOpen] = useState(false);
     const [isAnonymizePanelOpen, setIsAnonymizePanelOpen] = useState(false);
+    const [isDecodePanelOpen, setIsDecodePanelOpen] = useState(false);
     const [isDownloadOptionsOpen, setIsDownloadOptionsOpen] = useState(false);
 
     // Undo/Redo history state
@@ -375,6 +377,25 @@ function AppContent() {
         handleDownload(anonymizedData, `${baseName}_anonymized.csv`);
     }, [handleDownload, activeTable]);
 
+    const handleDecodeApply = useCallback((decodedData) => {
+        if (!activeTable || !tables[activeTable]) return;
+
+        saveToHistory(activeTable, tables[activeTable].data, decodedData, 'Decode Column');
+
+        const types = detectColumnTypes(decodedData);
+        const smartTypes = detectSmartColumnTypes(decodedData);
+        setTables(prev => ({
+            ...prev,
+            [activeTable]: { data: decodedData, types, smartTypes }
+        }));
+        toast.success('Column decoded successfully');
+    }, [activeTable, tables, saveToHistory, toast]);
+
+    const handleDecodeDownload = useCallback((decodedData) => {
+        const baseName = activeTable ? activeTable.replace(/\.csv$/i, '') : 'data';
+        handleDownload(decodedData, `${baseName}_decoded.csv`);
+    }, [handleDownload, activeTable]);
+
     const handleDownloadWithOptions = useCallback((combinedData) => {
         handleDownload(combinedData, 'filtered_data.csv');
     }, [handleDownload]);
@@ -497,6 +518,16 @@ function AppContent() {
                             onDownload={handleAnonymizedDownload}
                         />
 
+                        <DecodePanel
+                            data={filteredData}
+                            columns={joinedData.columns}
+                            smartTypes={joinedData.smartTypes}
+                            isOpen={isDecodePanelOpen}
+                            onClose={() => setIsDecodePanelOpen(false)}
+                            onApply={handleDecodeApply}
+                            onDownload={handleDecodeDownload}
+                        />
+
                         <DownloadOptionsModal
                             data={filteredData}
                             columns={joinedData.columns}
@@ -586,6 +617,15 @@ function AppContent() {
                                 >
                                     <ShieldCheck size={18} />
                                     Anonymize & Download
+                                </button>
+
+                                <button
+                                    onClick={() => setIsDecodePanelOpen(true)}
+                                    disabled={filteredData.length === 0}
+                                    className="flex items-center gap-2 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white px-4 py-2 rounded-lg font-medium shadow-lg shadow-violet-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    <Unlock size={18} />
+                                    Decode Column
                                 </button>
                             </div>
                         </div>

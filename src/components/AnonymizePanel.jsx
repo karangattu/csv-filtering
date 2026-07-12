@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { X, Shield, Download, Eye, EyeOff, RefreshCw, AlertTriangle, Check, Hash, Asterisk, Trash2 } from 'lucide-react';
+import { X, Shield, Download, Eye, EyeOff, RefreshCw, AlertTriangle, Check, Hash, Asterisk, Trash2, KeyRound, Lock } from 'lucide-react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { CombineColumnsSection, resolveCombineRules } from './CombineColumnsSection';
-import { applyCombineRules } from '../lib/utils';
+import { applyCombineRules, cipherEncode } from '../lib/utils';
 
 // Anonymization methods
 const ANONYMIZATION_METHODS = {
@@ -21,6 +21,11 @@ const ANONYMIZATION_METHODS = {
         description: 'Replace with a SHA-256 hash (first 8 characters)',
         icon: Hash
     },
+    cipher: {
+        label: 'Cipher',
+        description: 'Encode with reversible XOR cipher (decodable with the key)',
+        icon: Lock
+    },
     remove: {
         label: 'Remove',
         description: 'Remove column from export',
@@ -32,7 +37,7 @@ const ANONYMIZATION_METHODS = {
 const SENSITIVE_SMART_TYPES = ['email', 'phone', 'url', 'zipcode'];
 
 // Apply anonymization to a value
-function anonymizeValue(value, method, smartType) {
+function anonymizeValue(value, method, smartType, cipherKey) {
     if (value === null || value === undefined || value === '') return value;
 
     const strValue = String(value);
@@ -44,6 +49,8 @@ function anonymizeValue(value, method, smartType) {
             return '[REDACTED]';
         case 'hash':
             return hashValue(strValue);
+        case 'cipher':
+            return cipherEncode(strValue, cipherKey || '');
         case 'remove':
             return null; // Will be handled at column level
         default:
@@ -111,6 +118,7 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
     const [anonymizedColumns, setAnonymizedColumns] = useState({});
     const [showPreview, setShowPreview] = useState(true);
     const [combineRules, setCombineRules] = useState([]);
+    const [cipherKey, setCipherKey] = useState('');
 
     // Focus trap for modal accessibility
     const handleEscape = useCallback(() => onClose(), [onClose]);
@@ -169,7 +177,7 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                     delete newRow[col];
                 } else {
                     const colSmartType = smartTypes[col]?.smartType;
-                    newRow[col] = anonymizeValue(row[col], method, colSmartType);
+                    newRow[col] = anonymizeValue(row[col], method, colSmartType, cipherKey);
                 }
             });
             return newRow;
@@ -177,7 +185,7 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
 
         return applyCombineRules(preview, resolveCombineRules(combineRules));
 
-    }, [data, anonymizedColumns, smartTypes, combineRules]);
+    }, [data, anonymizedColumns, smartTypes, combineRules, cipherKey]);
 
     // Get columns to show in preview (excluding removed ones, adding combined ones)
     const previewColumns = useMemo(() => {
@@ -208,7 +216,7 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                 }
                 if (anonymizedColumns[col]) {
                     const colSmartType = smartTypes[col]?.smartType;
-                    newRow[col] = anonymizeValue(row[col], anonymizedColumns[col], colSmartType);
+                    newRow[col] = anonymizeValue(row[col], anonymizedColumns[col], colSmartType, cipherKey);
                 } else {
                     newRow[col] = row[col];
                 }
@@ -237,12 +245,14 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
     const clearAll = () => {
         setAnonymizedColumns({});
         setCombineRules([]);
+        setCipherKey('');
     };
 
     if (!isOpen) return null;
 
     const hasAnonymization = Object.keys(anonymizedColumns).length > 0;
     const hasCombineRules = resolveCombineRules(combineRules).length > 0;
+    const hasCipher = Object.values(anonymizedColumns).includes('cipher');
     const hasTransformations = hasAnonymization || hasCombineRules;
 
     return (
@@ -318,6 +328,28 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                             Clear All
                         </button>
                     </div>
+
+                    {/* Cipher Key Input - shown when any column uses cipher */}
+                    {hasCipher && (
+                        <div className="bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-800 rounded-xl p-4 space-y-2">
+                            <label htmlFor="cipher-key-input" className="flex items-center gap-2 text-sm font-semibold text-violet-800 dark:text-violet-200">
+                                <KeyRound size={16} />
+                                Cipher Key
+                            </label>
+                            <input
+                                id="cipher-key-input"
+                                type="password"
+                                value={cipherKey}
+                                onChange={(e) => setCipherKey(e.target.value)}
+                                placeholder="Enter secret key to encode/decode"
+                                className="w-full px-3 py-2 rounded-lg border border-violet-300 dark:border-violet-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm focus:ring-2 focus:ring-violet-500 focus:border-violet-500 outline-none transition-colors"
+                            />
+                            <p className="text-xs text-violet-600 dark:text-violet-300 flex items-center gap-1">
+                                <AlertTriangle size={12} className="flex-shrink-0" />
+                                Save this key! You will need it to decode the values later using the "Decode Column" feature.
+                            </p>
+                        </div>
+                    )}
 
                     {/* Column Selection */}
                     <div className="space-y-3">
@@ -491,7 +523,8 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                         </button>
                         <button
                             onClick={handleAnonymizedDownload}
-                            className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white px-5 py-2 rounded-lg font-medium shadow-lg shadow-orange-500/30 transition-all"
+                            disabled={hasCipher && !cipherKey}
+                            className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white px-5 py-2 rounded-lg font-medium shadow-lg shadow-orange-500/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             <Download size={18} />
                             Download Anonymized CSV

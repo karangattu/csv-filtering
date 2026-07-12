@@ -836,6 +836,78 @@ export function fillEmpty(data, column, fillValue) {
 }
 
 // ============================================
+// PREMIUM FEATURES - REVERSIBLE CIPHER
+// ============================================
+
+const CIPHER_PREFIX = 'ENC:';
+
+/**
+ * Encode a value using XOR cipher with a key, then Base64 for CSV safety.
+ * The result is prefixed with 'ENC:' so it can be identified during decoding.
+ * This is reversible: cipherDecode(cipherEncode(value, key), key) === value.
+ * @param {*} value - The value to encode
+ * @param {string} key - The secret key
+ * @returns {string} The encoded string (or original value if blank/no key)
+ */
+export function cipherEncode(value, key) {
+    if (value === null || value === undefined || value === '') return value;
+    if (!key) return value;
+
+    const str = String(value);
+    const keyBytes = [...String(key)].map(c => c.charCodeAt(0));
+
+    const xored = [...str].map((c, i) =>
+        String.fromCharCode(c.charCodeAt(0) ^ keyBytes[i % keyBytes.length])
+    ).join('');
+
+    try {
+        const base64 = btoa(unescape(encodeURIComponent(xored)));
+        return `${CIPHER_PREFIX}${base64}`;
+    } catch (e) {
+        return value;
+    }
+}
+
+/**
+ * Decode a value that was encoded with cipherEncode using the same key.
+ * If the value doesn't have the 'ENC:' prefix, it is returned unchanged.
+ * @param {*} value - The encoded value
+ * @param {string} key - The secret key (must match the encoding key)
+ * @returns {string} The decoded original value
+ */
+export function cipherDecode(value, key) {
+    if (value === null || value === undefined || value === '') return value;
+    if (!key) return value;
+
+    const str = String(value);
+    if (!str.startsWith(CIPHER_PREFIX)) return value;
+
+    try {
+        const base64 = str.slice(CIPHER_PREFIX.length);
+        const xored = decodeURIComponent(escape(atob(base64)));
+
+        const keyBytes = [...String(key)].map(c => c.charCodeAt(0));
+        const decoded = [...xored].map((c, i) =>
+            String.fromCharCode(c.charCodeAt(0) ^ keyBytes[i % keyBytes.length])
+        ).join('');
+
+        return decoded;
+    } catch (e) {
+        return value;
+    }
+}
+
+/**
+ * Check if a value appears to be cipher-encoded (has the 'ENC:' prefix).
+ * @param {*} value
+ * @returns {boolean}
+ */
+export function isCipherEncoded(value) {
+    if (value === null || value === undefined || value === '') return false;
+    return String(value).startsWith(CIPHER_PREFIX);
+}
+
+// ============================================
 // PREMIUM FEATURES - PIVOT TABLE
 // ============================================
 
