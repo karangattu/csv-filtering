@@ -1,5 +1,6 @@
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { MAX_JOIN_RESULT_ROWS } from './memory';
 
 export function cn(...inputs) {
     return twMerge(clsx(inputs));
@@ -297,15 +298,20 @@ export function applyFilter(row, filterNode, isCaseSensitive = false) {
 }
 
 /**
- * Perform INNER JOIN across multiple tables based on join definitions.
+ * Perform JOIN across multiple tables based on join definitions.
+ * Caps result size at MAX_JOIN_RESULT_ROWS to avoid tab OOM on cartesian explosions.
  * @param {Object} tables - { tableName: { data: [], types: {} } }
  * @param {Array} joins - [{ leftTable, leftColumn, rightTable, rightColumn }]
  * @param {Object} tableAliases - Optional { tableName: alias } for shorter column names
- * @returns {{ data: Array, types: Object, columns: Array }}
+ * @param {Object} [options]
+ * @param {number} [options.maxRows] - Override row cap (default MAX_JOIN_RESULT_ROWS)
+ * @returns {{ data: Array, types: Object, columns: Array, truncated?: boolean, totalBeforeCap?: number }}
  */
-export function performJoin(tables, joins, tableAliases = {}) {
+export function performJoin(tables, joins, tableAliases = {}, options = {}) {
+    const maxRows = options.maxRows ?? MAX_JOIN_RESULT_ROWS;
+
     if (!joins || joins.length === 0 || Object.keys(tables).length < 2) {
-        return { data: [], types: {}, columns: [] };
+        return { data: [], types: {}, columns: [], truncated: false };
     }
 
     const getAlias = (tableName) => tableAliases[tableName] || tableName;
@@ -315,13 +321,24 @@ export function performJoin(tables, joins, tableAliases = {}) {
     const rightTable = tables[firstJoin.rightTable];
 
     if (!leftTable || !rightTable) {
-        return { data: [], types: {}, columns: [] };
+        return { data: [], types: {}, columns: [], truncated: false };
     }
 
     let result = [];
+    let truncated = false;
+    let totalBeforeCap = 0;
     const leftData = leftTable.data;
     const rightData = rightTable.data;
     const joinType = firstJoin.joinType || 'inner';
+
+    const pushRow = (row) => {
+        totalBeforeCap += 1;
+        if (result.length < maxRows) {
+            result.push(row);
+        } else {
+            truncated = true;
+        }
+    };
 
     const rightIndex = new Map();
     for (let i = 0; i < rightData.length; i++) {
@@ -345,6 +362,8 @@ export function performJoin(tables, joins, tableAliases = {}) {
 
     // Process left table rows
     for (let i = 0; i < leftData.length; i++) {
+        if (truncated && result.length >= maxRows) break;
+
         const leftRow = leftData[i];
         const key = String(leftRow[firstJoin.leftColumn] ?? '').toLowerCase();
         const matchingRightRows = rightIndex.get(key) || [];
@@ -365,7 +384,8 @@ export function performJoin(tables, joins, tableAliases = {}) {
                     combinedRow[`${rightAlias}.${col}`] = rightRow[col];
                 }
 
-                result.push(combinedRow);
+                pushRow(combinedRow);
+                if (truncated && result.length >= maxRows) break;
             }
         } else if (joinType === 'left' || joinType === 'full') {
             // LEFT or FULL OUTER: include left row with nulls for right columns
@@ -379,13 +399,15 @@ export function performJoin(tables, joins, tableAliases = {}) {
                 combinedRow[`${rightAlias}.${col}`] = null;
             }
 
-            result.push(combinedRow);
+            pushRow(combinedRow);
         }
     }
 
     // For RIGHT and FULL OUTER joins: add unmatched right rows
-    if (joinType === 'right' || joinType === 'full') {
+    if ((joinType === 'right' || joinType === 'full') && !(truncated && result.length >= maxRows)) {
         for (let i = 0; i < rightData.length; i++) {
+            if (truncated && result.length >= maxRows) break;
+
             const rightRow = rightData[i];
             const key = String(rightRow[firstJoin.rightColumn] ?? '').toLowerCase();
 
@@ -400,12 +422,14 @@ export function performJoin(tables, joins, tableAliases = {}) {
                     combinedRow[`${rightAlias}.${col}`] = rightRow[col];
                 }
 
-                result.push(combinedRow);
+                pushRow(combinedRow);
             }
         }
     }
 
     for (let i = 1; i < joins.length; i++) {
+        if (truncated && result.length >= maxRows) break;
+
         const join = joins[i];
         const nextTable = tables[join.rightTable];
 
@@ -424,24 +448,39 @@ export function performJoin(tables, joins, tableAliases = {}) {
         const newResult = [];
         const joinRightAlias = getAlias(join.rightTable);
         const leftTableAlias = getAlias(join.leftTable);
+        // Reset counters for this stage: intermediate cartesian can explode again
+        let stageTruncated = false;
+        let stageTotal = 0;
 
         for (let j = 0; j < result.length; j++) {
+            if (stageTruncated && newResult.length >= maxRows) break;
+
             const resultRow = result[j];
             const leftColName = join.leftColumn.includes('.') ? join.leftColumn : `${leftTableAlias}.${join.leftColumn}`;
             const key = String(resultRow[leftColName] ?? '').toLowerCase();
             const matchingRows = nextIndex.get(key) || [];
 
             for (let k = 0; k < matchingRows.length; k++) {
-                const nextRow = matchingRows[k];
-                const combinedRow = { ...resultRow };
-                for (const col in nextRow) {
-                    combinedRow[`${joinRightAlias}.${col}`] = nextRow[col];
+                stageTotal += 1;
+                if (newResult.length < maxRows) {
+                    const nextRow = matchingRows[k];
+                    const combinedRow = { ...resultRow };
+                    for (const col in nextRow) {
+                        combinedRow[`${joinRightAlias}.${col}`] = nextRow[col];
+                    }
+                    newResult.push(combinedRow);
+                } else {
+                    stageTruncated = true;
+                    break;
                 }
-                newResult.push(combinedRow);
             }
         }
 
         result = newResult;
+        if (stageTruncated) {
+            truncated = true;
+            totalBeforeCap = Math.max(totalBeforeCap, stageTotal);
+        }
     }
 
     const types = {};
@@ -461,7 +500,13 @@ export function performJoin(tables, joins, tableAliases = {}) {
 
     const columns = result.length > 0 ? Object.keys(result[0]) : [];
 
-    return { data: result, types, columns };
+    return {
+        data: result,
+        types,
+        columns,
+        truncated,
+        totalBeforeCap: truncated ? Math.max(totalBeforeCap, result.length) : result.length,
+    };
 }
 
 // ============================================

@@ -12,11 +12,14 @@ import { DataCleaningPanel } from './components/DataCleaningPanel';
 import { PivotTable } from './components/PivotTable';
 import { AnonymizePanel } from './components/AnonymizePanel';
 import { DecodePanel } from './components/DecodePanel';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { useFilter } from './hooks/useFilter';
 import { useDarkMode } from './hooks/useDarkMode';
 import { ToastProvider, useToast } from './hooks/useToast';
+import { useDataWorker, WORKER_FILTER_THRESHOLD } from './hooks/useDataWorker';
 import { detectColumnTypes, applyFilter, performJoin, detectSmartColumnTypes, cn } from './lib/utils';
-import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, BarChart3, ShieldCheck, Undo2, Redo2, Unlock } from 'lucide-react';
+import { getMaxHistoryDepth, shouldSkipHistory, MAX_JOIN_RESULT_ROWS } from './lib/memory';
+import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, ShieldCheck, Undo2, Redo2, Unlock } from 'lucide-react';
 import Papa from 'papaparse';
 
 function AppContent() {
@@ -40,16 +43,17 @@ function AppContent() {
     const [isAnonymizePanelOpen, setIsAnonymizePanelOpen] = useState(false);
     const [isDecodePanelOpen, setIsDecodePanelOpen] = useState(false);
 
-    // Undo/Redo history state
+    // Undo/Redo history state (depth adapts to table size — full snapshots are expensive)
     const [history, setHistory] = useState([]);
     const [historyIndex, setHistoryIndex] = useState(-1);
-    const MAX_HISTORY = 50;
 
     const { filterTree, addCondition, addGroup, removeNode, updateNode, setFilterTree } = useFilter();
     const { theme, toggleTheme } = useDarkMode();
     const { toast } = useToast();
+    const { run: runWorker } = useDataWorker();
     const shouldConfirmLeaveRef = useRef(false);
     const popstateHandlerRef = useRef(null);
+    const joinTruncateToastRef = useRef(null);
 
     const tableNames = useMemo(() => Object.keys(tables), [tables]);
     const hasData = tableNames.length > 0;
@@ -58,29 +62,36 @@ function AppContent() {
     const canUndo = historyIndex >= 0;
     const canRedo = historyIndex < history.length - 1;
 
-    // Save state to history
+    // Save state to history with adaptive depth / skip for huge tables
     const saveToHistory = useCallback((tableName, oldData, newData, operation) => {
+        const rowCount = Math.max(oldData?.length || 0, newData?.length || 0);
+
+        if (shouldSkipHistory(rowCount)) {
+            toast.warning(
+                'Undo history skipped for this change (table too large). Export before making more edits if you need a backup.'
+            );
+            return;
+        }
+
+        const maxDepth = getMaxHistoryDepth(rowCount);
         const historyEntry = {
             tableName,
             oldData,
             newData,
             operation,
-            timestamp: Date.now()
+            timestamp: Date.now(),
         };
 
-        setHistory(prev => {
-            // Remove any redo entries (entries after current index)
+        setHistory((prev) => {
             const newHistory = prev.slice(0, historyIndex + 1);
-            // Add new entry
             newHistory.push(historyEntry);
-            // Limit history size
-            if (newHistory.length > MAX_HISTORY) {
-                return newHistory.slice(-MAX_HISTORY);
+            if (newHistory.length > maxDepth) {
+                return newHistory.slice(-maxDepth);
             }
             return newHistory;
         });
-        setHistoryIndex(prev => Math.min(prev + 1, MAX_HISTORY - 1));
-    }, [historyIndex]);
+        setHistoryIndex((prev) => Math.min(prev + 1, maxDepth - 1));
+    }, [historyIndex, toast]);
 
     // Undo function
     const handleUndo = useCallback(() => {
@@ -197,13 +208,30 @@ function AppContent() {
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [showLeaveConfirm]);
 
-    // Compute joined data when joins are configured
+    // Compute joined data when joins are configured (capped to protect memory)
     const joinedData = useMemo(() => {
-        if (tableNames.length === 0) return { data: [], types: {}, columns: [], smartTypes: {} };
+        if (tableNames.length === 0) {
+            return { data: [], types: {}, columns: [], smartTypes: {}, truncated: false };
+        }
 
         if (joins.length > 0 && tableNames.length >= 2) {
-            const result = performJoin(tables, joins, tableAliases);
-            return { ...result, smartTypes: detectSmartColumnTypes(result.data) };
+            try {
+                const result = performJoin(tables, joins, tableAliases);
+                return {
+                    ...result,
+                    smartTypes: detectSmartColumnTypes(result.data),
+                };
+            } catch (err) {
+                console.error('Join failed:', err);
+                return {
+                    data: [],
+                    types: {},
+                    columns: [],
+                    smartTypes: {},
+                    truncated: false,
+                    error: err?.message || 'Join failed',
+                };
+            }
         }
 
         // No joins configured - use active table data
@@ -213,12 +241,33 @@ function AppContent() {
                 data: table.data,
                 types: table.types,
                 columns: table.data.length > 0 ? Object.keys(table.data[0]) : [],
-                smartTypes: table.smartTypes || {}
+                smartTypes: table.smartTypes || {},
+                truncated: false,
             };
         }
 
-        return { data: [], types: {}, columns: [], smartTypes: {} };
+        return { data: [], types: {}, columns: [], smartTypes: {}, truncated: false };
     }, [tables, joins, activeTable, tableNames, tableAliases]);
+
+    // Surface join truncation / failures once per join config change
+    useEffect(() => {
+        if (joinedData.error) {
+            toast.error(`Join failed: ${joinedData.error}`);
+            return;
+        }
+        if (joinedData.truncated) {
+            const key = `${joins.length}:${joinedData.data.length}:${joinedData.totalBeforeCap}`;
+            if (joinTruncateToastRef.current !== key) {
+                joinTruncateToastRef.current = key;
+                toast.warning(
+                    `Join result truncated to ${MAX_JOIN_RESULT_ROWS.toLocaleString()} rows to protect browser memory. ` +
+                        `Refine join keys or filter source tables first.`
+                );
+            }
+        } else {
+            joinTruncateToastRef.current = null;
+        }
+    }, [joinedData.truncated, joinedData.totalBeforeCap, joinedData.data.length, joinedData.error, joins.length, toast]);
 
     const allColumnsWithTables = useMemo(() => {
         const cols = [];
@@ -323,16 +372,113 @@ function AppContent() {
         setActiveTable(null);
         setJoins([]);
         setTableAliases({});
+        setHistory([]);
+        setHistoryIndex(-1);
         setFilterTree({ id: 'root', type: 'group', logic: 'AND', children: [] });
     }, [setFilterTree]);
+
+    // Global error handlers → toast (render crashes still need ErrorBoundary)
+    useEffect(() => {
+        const onError = (event) => {
+            const message = event?.error?.message || event?.message || 'Unexpected error';
+            // Ignore noisy browser extensions / ResizeObserver loops
+            if (typeof message === 'string' && message.includes('ResizeObserver')) return;
+            toast.error(`Error: ${message}`);
+        };
+        const onRejection = (event) => {
+            const reason = event?.reason;
+            const message =
+                reason?.message || (typeof reason === 'string' ? reason : 'Unhandled promise rejection');
+            toast.error(`Error: ${message}`);
+        };
+        window.addEventListener('error', onError);
+        window.addEventListener('unhandledrejection', onRejection);
+        return () => {
+            window.removeEventListener('error', onError);
+            window.removeEventListener('unhandledrejection', onRejection);
+        };
+    }, [toast]);
 
     const deferredFilterTree = useDeferredValue(filterTree);
     const deferredCaseSensitive = useDeferredValue(isCaseSensitive);
 
-    const filteredData = useMemo(() => {
+    // Sync path for small tables; worker path for large ones (keeps UI responsive)
+    const syncFilteredData = useMemo(() => {
         if (joinedData.data.length === 0) return [];
-        return joinedData.data.filter(row => applyFilter(row, deferredFilterTree, deferredCaseSensitive));
+        if (joinedData.data.length >= WORKER_FILTER_THRESHOLD) return null; // handled async
+        try {
+            return joinedData.data.filter((row) =>
+                applyFilter(row, deferredFilterTree, deferredCaseSensitive)
+            );
+        } catch (err) {
+            console.error('Filter failed:', err);
+            return joinedData.data;
+        }
     }, [joinedData.data, deferredFilterTree, deferredCaseSensitive]);
+
+    const [workerFilteredData, setWorkerFilteredData] = useState(null);
+    const [isFiltering, setIsFiltering] = useState(false);
+    const filterRequestIdRef = useRef(0);
+
+    useEffect(() => {
+        if (joinedData.data.length === 0) {
+            setWorkerFilteredData([]);
+            setIsFiltering(false);
+            return;
+        }
+
+        if (joinedData.data.length < WORKER_FILTER_THRESHOLD) {
+            setWorkerFilteredData(null);
+            setIsFiltering(false);
+            return;
+        }
+
+        const requestId = ++filterRequestIdRef.current;
+        setIsFiltering(true);
+
+        let cancelled = false;
+
+        const run = async () => {
+            try {
+                const result = await runWorker('filter', {
+                    data: joinedData.data,
+                    filterTree: deferredFilterTree,
+                    isCaseSensitive: deferredCaseSensitive,
+                });
+                if (!cancelled && filterRequestIdRef.current === requestId) {
+                    setWorkerFilteredData(result);
+                }
+            } catch {
+                // Fallback to main thread if worker unavailable / failed
+                if (!cancelled && filterRequestIdRef.current === requestId) {
+                    try {
+                        setWorkerFilteredData(
+                            joinedData.data.filter((row) =>
+                                applyFilter(row, deferredFilterTree, deferredCaseSensitive)
+                            )
+                        );
+                    } catch (err) {
+                        console.error('Filter failed:', err);
+                        setWorkerFilteredData(joinedData.data);
+                    }
+                }
+            } finally {
+                if (!cancelled && filterRequestIdRef.current === requestId) {
+                    setIsFiltering(false);
+                }
+            }
+        };
+
+        run();
+        return () => {
+            cancelled = true;
+        };
+    }, [joinedData.data, deferredFilterTree, deferredCaseSensitive, runWorker]);
+
+    const filteredData =
+        joinedData.data.length >= WORKER_FILTER_THRESHOLD
+            ? (workerFilteredData ?? joinedData.data)
+            : (syncFilteredData ?? []);
 
     // Handle data cleaning updates with history tracking
     const handleCleaningApply = useCallback((cleanedData) => {
@@ -487,40 +633,48 @@ function AppContent() {
                             />
                         )}
 
-                        {/* Premium Feature Modals */}
-                        <DataQualityPanel
-                            data={filteredData}
-                            types={joins.length > 0 ? allTypesWithTables : joinedData.types}
-                            isOpen={isQualityPanelOpen}
-                            onClose={() => setIsQualityPanelOpen(false)}
-                        />
+                        {/* Premium Feature Modals — each isolated so one crash doesn't take down the app */}
+                        <ErrorBoundary compact title="Data Quality panel crashed" resetKeys={[isQualityPanelOpen]}>
+                            <DataQualityPanel
+                                data={filteredData}
+                                types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                isOpen={isQualityPanelOpen}
+                                onClose={() => setIsQualityPanelOpen(false)}
+                            />
+                        </ErrorBoundary>
 
-                        <DataCleaningPanel
-                            data={joinedData.data}
-                            columns={joinedData.columns}
-                            isOpen={isCleaningPanelOpen}
-                            onClose={() => setIsCleaningPanelOpen(false)}
-                            onApply={handleCleaningApply}
-                        />
+                        <ErrorBoundary compact title="Data Cleaning panel crashed" resetKeys={[isCleaningPanelOpen]}>
+                            <DataCleaningPanel
+                                data={joinedData.data}
+                                columns={joinedData.columns}
+                                isOpen={isCleaningPanelOpen}
+                                onClose={() => setIsCleaningPanelOpen(false)}
+                                onApply={handleCleaningApply}
+                            />
+                        </ErrorBoundary>
 
-                        <AnonymizePanel
-                            data={filteredData}
-                            columns={joinedData.columns}
-                            smartTypes={joinedData.smartTypes}
-                            isOpen={isAnonymizePanelOpen}
-                            onClose={() => setIsAnonymizePanelOpen(false)}
-                            onDownload={handleAnonymizedDownload}
-                        />
+                        <ErrorBoundary compact title="Anonymize panel crashed" resetKeys={[isAnonymizePanelOpen]}>
+                            <AnonymizePanel
+                                data={filteredData}
+                                columns={joinedData.columns}
+                                smartTypes={joinedData.smartTypes}
+                                isOpen={isAnonymizePanelOpen}
+                                onClose={() => setIsAnonymizePanelOpen(false)}
+                                onDownload={handleAnonymizedDownload}
+                            />
+                        </ErrorBoundary>
 
-                        <DecodePanel
-                            data={filteredData}
-                            columns={joinedData.columns}
-                            smartTypes={joinedData.smartTypes}
-                            isOpen={isDecodePanelOpen}
-                            onClose={() => setIsDecodePanelOpen(false)}
-                            onApply={handleDecodeApply}
-                            onDownload={handleDecodeDownload}
-                        />
+                        <ErrorBoundary compact title="Decode panel crashed" resetKeys={[isDecodePanelOpen]}>
+                            <DecodePanel
+                                data={filteredData}
+                                columns={joinedData.columns}
+                                smartTypes={joinedData.smartTypes}
+                                isOpen={isDecodePanelOpen}
+                                onClose={() => setIsDecodePanelOpen(false)}
+                                onApply={handleDecodeApply}
+                                onDownload={handleDecodeDownload}
+                            />
+                        </ErrorBoundary>
 
                         {/* Action Bar */}
                         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
@@ -609,12 +763,14 @@ function AppContent() {
 
                         {/* Column Statistics Panel */}
                         {activeTab === 'table' && (
-                            <ColumnStatistics
-                                data={filteredData}
-                                types={joins.length > 0 ? allTypesWithTables : joinedData.types}
-                                isOpen={isStatsOpen}
-                                onToggle={() => setIsStatsOpen(!isStatsOpen)}
-                            />
+                            <ErrorBoundary compact title="Statistics crashed" resetKeys={[activeTable, filteredData.length]}>
+                                <ColumnStatistics
+                                    data={filteredData}
+                                    types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                    isOpen={isStatsOpen}
+                                    onToggle={() => setIsStatsOpen(!isStatsOpen)}
+                                />
+                            </ErrorBoundary>
                         )}
 
                         {/* Filter Builder */}
@@ -640,7 +796,16 @@ function AppContent() {
                                         Match Case
                                     </button>
                                     <div className="text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 px-3 py-1 rounded border border-gray-200 dark:border-gray-700">
-                                        <span className="font-semibold text-gray-800 dark:text-gray-100">{filteredData.length}</span> matches found
+                                        {isFiltering ? (
+                                            <span className="text-blue-600 dark:text-blue-400">Filtering…</span>
+                                        ) : (
+                                            <>
+                                                <span className="font-semibold text-gray-800 dark:text-gray-100">
+                                                    {filteredData.length.toLocaleString()}
+                                                </span>{' '}
+                                                matches found
+                                            </>
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -658,27 +823,39 @@ function AppContent() {
                             </div>
                         </section>
 
-                        {/* Content Area */}
+                        {/* Content Area — isolated per view */}
                         <section className="animate-in fade-in slide-in-from-bottom-2 duration-300">
-                            {activeTab === 'table' ? (
-                                <DataTable
-                                    data={filteredData}
-                                    types={joins.length > 0 ? allTypesWithTables : joinedData.types}
-                                    smartTypes={joinedData.smartTypes}
-                                />
-                            ) : activeTab === 'charts' ? (
-                                <ChartsView
-                                    data={filteredData}
-                                    columns={joinedData.columns}
-                                    types={joins.length > 0 ? allTypesWithTables : joinedData.types}
-                                />
-                            ) : (
-                                <PivotTable
-                                    data={filteredData}
-                                    columns={joinedData.columns}
-                                    types={joins.length > 0 ? allTypesWithTables : joinedData.types}
-                                />
-                            )}
+                            <ErrorBoundary
+                                title={
+                                    activeTab === 'table'
+                                        ? 'Table view crashed'
+                                        : activeTab === 'charts'
+                                          ? 'Charts view crashed'
+                                          : 'Pivot view crashed'
+                                }
+                                resetKeys={[activeTab, activeTable, filteredData.length]}
+                                message="Try switching views or adjusting filters. Your tables are still loaded."
+                            >
+                                {activeTab === 'table' ? (
+                                    <DataTable
+                                        data={filteredData}
+                                        types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                        smartTypes={joinedData.smartTypes}
+                                    />
+                                ) : activeTab === 'charts' ? (
+                                    <ChartsView
+                                        data={filteredData}
+                                        columns={joinedData.columns}
+                                        types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                    />
+                                ) : (
+                                    <PivotTable
+                                        data={filteredData}
+                                        columns={joinedData.columns}
+                                        types={joins.length > 0 ? allTypesWithTables : joinedData.types}
+                                    />
+                                )}
+                            </ErrorBoundary>
                         </section>
                     </div>
                 )}
@@ -726,7 +903,12 @@ function AppContent() {
 function App() {
     return (
         <ToastProvider>
-            <AppContent />
+            <ErrorBoundary
+                title="Application error"
+                message="The app hit an unexpected error. Try reloading the page. Unsaved in-browser data may be lost."
+            >
+                <AppContent />
+            </ErrorBoundary>
         </ToastProvider>
     );
 }
