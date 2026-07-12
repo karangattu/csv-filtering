@@ -11,11 +11,12 @@ import { DataQualityPanel } from './components/DataQualityPanel';
 import { DataCleaningPanel } from './components/DataCleaningPanel';
 import { PivotTable } from './components/PivotTable';
 import { AnonymizePanel } from './components/AnonymizePanel';
+import { DownloadOptionsModal } from './components/DownloadOptionsModal';
 import { useFilter } from './hooks/useFilter';
 import { useDarkMode } from './hooks/useDarkMode';
 import { ToastProvider, useToast } from './hooks/useToast';
 import { detectColumnTypes, applyFilter, performJoin, detectSmartColumnTypes, cn } from './lib/utils';
-import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, BarChart3, ShieldCheck, Undo2, Redo2 } from 'lucide-react';
+import { Filter, Download, LayoutGrid, Table as TableIcon, Grid3X3, Shield, Sparkles, BarChart3, ShieldCheck, Undo2, Redo2, Merge } from 'lucide-react';
 import Papa from 'papaparse';
 
 function AppContent() {
@@ -37,6 +38,7 @@ function AppContent() {
     const [isQualityPanelOpen, setIsQualityPanelOpen] = useState(false);
     const [isCleaningPanelOpen, setIsCleaningPanelOpen] = useState(false);
     const [isAnonymizePanelOpen, setIsAnonymizePanelOpen] = useState(false);
+    const [isDownloadOptionsOpen, setIsDownloadOptionsOpen] = useState(false);
 
     // Undo/Redo history state
     const [history, setHistory] = useState([]);
@@ -373,6 +375,10 @@ function AppContent() {
         handleDownload(anonymizedData, `${baseName}_anonymized.csv`);
     }, [handleDownload, activeTable]);
 
+    const handleDownloadWithOptions = useCallback((combinedData) => {
+        handleDownload(combinedData, 'filtered_data.csv');
+    }, [handleDownload]);
+
     return (
         <div className={`min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col font-sans text-gray-900 dark:text-gray-100 transition-colors duration-300`}>
 
@@ -491,6 +497,14 @@ function AppContent() {
                             onDownload={handleAnonymizedDownload}
                         />
 
+                        <DownloadOptionsModal
+                            data={filteredData}
+                            columns={joinedData.columns}
+                            isOpen={isDownloadOptionsOpen}
+                            onClose={() => setIsDownloadOptionsOpen(false)}
+                            onDownload={handleDownloadWithOptions}
+                        />
+
                         {/* Action Bar */}
                         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                             <button
@@ -554,6 +568,15 @@ function AppContent() {
                                 >
                                     <Download size={18} />
                                     Download CSV
+                                </button>
+
+                                <button
+                                    onClick={() => setIsDownloadOptionsOpen(true)}
+                                    disabled={filteredData.length === 0}
+                                    className="flex items-center gap-2 bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white px-4 py-2 rounded-lg font-medium shadow-lg shadow-green-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    <Merge size={18} />
+                                    Combine & Download
                                 </button>
 
                                 <button

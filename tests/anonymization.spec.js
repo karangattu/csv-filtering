@@ -139,7 +139,7 @@ test.describe('CSV Anonymization Feature', () => {
 
         await page.getByRole('button', { name: 'Clear All', exact: true }).click();
 
-        await expect(page.getByText('No columns selected for anonymization')).toBeVisible();
+        await expect(page.getByText('No transformations selected')).toBeVisible();
     });
 
     test('should download anonymized CSV when button is clicked', async ({ page }) => {
@@ -168,5 +168,66 @@ test.describe('CSV Anonymization Feature', () => {
         const download = await downloadPromise;
 
         expect(download.suggestedFilename()).toBe('filtered_data.csv');
+    });
+
+    test('should show combine columns section in anonymize panel', async ({ page }) => {
+        await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
+        await page.waitForSelector('table');
+
+        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await expect(modal).toBeVisible();
+
+        await expect(modal.getByText('Combine Columns')).toBeVisible();
+        await expect(modal.getByRole('button', { name: /Add Rule/i })).toBeVisible();
+    });
+
+    test('should add combine rule and show preview in anonymize panel', async ({ page }) => {
+        await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
+        await page.waitForSelector('table');
+
+        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await expect(modal).toBeVisible();
+
+        await modal.getByRole('button', { name: /Add Rule/i }).click();
+
+        const ruleContainer = modal.locator('.border.rounded-xl.p-3.space-y-3').first();
+
+        await ruleContainer.getByRole('button', { name: 'name', exact: true }).click();
+        await ruleContainer.getByRole('button', { name: 'category', exact: true }).click();
+
+        await ruleContainer.locator('input[type="text"]').fill('combined_info');
+
+        await expect(modal.getByText('combined_info', { exact: true })).toBeVisible();
+        await expect(modal.getByText('combined', { exact: true }).first()).toBeVisible();
+    });
+
+    test('should download anonymized CSV with combined columns', async ({ page }) => {
+        await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
+        await page.waitForSelector('table');
+
+        await page.getByRole('button', { name: /Anonymize & Download/i }).click();
+        const modal = page.getByRole('dialog', { name: /Anonymize Columns/i });
+        await expect(modal).toBeVisible();
+
+        await modal.getByRole('button', { name: /Add Rule/i }).click();
+
+        const ruleContainer = modal.locator('.border.rounded-xl.p-3.space-y-3').first();
+        await ruleContainer.getByRole('button', { name: 'name', exact: true }).click();
+        await ruleContainer.getByRole('button', { name: 'category', exact: true }).click();
+        await ruleContainer.locator('input[type="text"]').fill('combined_info');
+
+        const downloadPromise = page.waitForEvent('download');
+        await modal.getByRole('button', { name: 'Download Anonymized CSV' }).click();
+        const download = await downloadPromise;
+
+        expect(download.suggestedFilename()).toBe('guests_anonymized.csv');
+
+        const downloadPath = await download.path();
+        if (downloadPath) {
+            const content = fs.readFileSync(downloadPath, 'utf-8');
+            expect(content).toContain('combined_info');
+        }
     });
 });

@@ -913,3 +913,37 @@ export function createPivotData(data, config) {
         totals
     };
 }
+
+/**
+ * Apply column combine rules to data.
+ * Each rule specifies sourceColumns to join with a delimiter into a new outputName column.
+ * If removeSources is true, the source columns are removed from the output.
+ * @param {Array} data - Array of row objects
+ * @param {Array} rules - Array of { sourceColumns: string[], delimiter: string, outputName: string, removeSources: boolean }
+ * @returns {Array} Transformed data with combined columns
+ */
+export function applyCombineRules(data, rules) {
+    if (!data || data.length === 0 || !rules || rules.length === 0) return data;
+
+    const validRules = rules.filter(
+        r => r.sourceColumns && r.sourceColumns.length >= 2 && r.outputName
+    );
+    if (validRules.length === 0) return data;
+
+    return data.map(row => {
+        const newRow = { ...row };
+        validRules.forEach(rule => {
+            const combinedValue = rule.sourceColumns
+                .map(col => row[col])
+                .filter(v => v !== null && v !== undefined && v !== '')
+                .join(rule.delimiter);
+            newRow[rule.outputName] = combinedValue;
+            if (rule.removeSources) {
+                rule.sourceColumns.forEach(col => {
+                    delete newRow[col];
+                });
+            }
+        });
+        return newRow;
+    });
+}

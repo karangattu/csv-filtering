@@ -1,6 +1,8 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { X, Shield, Download, Eye, EyeOff, RefreshCw, AlertTriangle, Check, Hash, Asterisk, Trash2 } from 'lucide-react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { CombineColumnsSection, resolveCombineRules } from './CombineColumnsSection';
+import { applyCombineRules } from '../lib/utils';
 
 // Anonymization methods
 const ANONYMIZATION_METHODS = {
@@ -108,6 +110,7 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
     // Track which columns to anonymize and their methods
     const [anonymizedColumns, setAnonymizedColumns] = useState({});
     const [showPreview, setShowPreview] = useState(true);
+    const [combineRules, setCombineRules] = useState([]);
 
     // Focus trap for modal accessibility
     const handleEscape = useCallback(() => onClose(), [onClose]);
@@ -124,6 +127,7 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                 }
             });
             setAnonymizedColumns(detected);
+            setCombineRules([]);
         }
     }, [isOpen, columns, smartTypes]);
 
@@ -171,13 +175,26 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
             return newRow;
         });
 
-        return preview;
-    }, [data, anonymizedColumns, smartTypes]);
+        return applyCombineRules(preview, resolveCombineRules(combineRules));
 
-    // Get columns to show in preview (excluding removed ones)
+    }, [data, anonymizedColumns, smartTypes, combineRules]);
+
+    // Get columns to show in preview (excluding removed ones, adding combined ones)
     const previewColumns = useMemo(() => {
-        return columns.filter(col => anonymizedColumns[col] !== 'remove');
-    }, [columns, anonymizedColumns]);
+        let cols = columns.filter(col => anonymizedColumns[col] !== 'remove');
+
+        const validRules = resolveCombineRules(combineRules);
+        validRules.forEach(rule => {
+            if (rule.removeSources) {
+                cols = cols.filter(c => !rule.sourceColumns.includes(c));
+            }
+        });
+        validRules.forEach(rule => {
+            cols.push(rule.outputName);
+        });
+
+        return cols;
+    }, [columns, anonymizedColumns, combineRules]);
 
     // Handle download with anonymization
     const handleAnonymizedDownload = () => {
@@ -199,7 +216,10 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
             return newRow;
         });
 
-        onDownload(anonymizedData);
+        // Apply combine rules to the anonymized data
+        const finalData = applyCombineRules(anonymizedData, resolveCombineRules(combineRules));
+
+        onDownload(finalData);
         onClose();
     };
 
@@ -216,11 +236,14 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
 
     const clearAll = () => {
         setAnonymizedColumns({});
+        setCombineRules([]);
     };
 
     if (!isOpen) return null;
 
     const hasAnonymization = Object.keys(anonymizedColumns).length > 0;
+    const hasCombineRules = resolveCombineRules(combineRules).length > 0;
+    const hasTransformations = hasAnonymization || hasCombineRules;
 
     return (
         <div 
@@ -359,8 +382,16 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                         </div>
                     </div>
 
+                    {/* Combine Columns Section */}
+                    <CombineColumnsSection
+                        columns={columns}
+                        rules={combineRules}
+                        onRulesChange={setCombineRules}
+                        accentColor="orange"
+                    />
+
                     {/* Preview Section */}
-                    {hasAnonymization && (
+                    {hasTransformations && (
                         <div className="space-y-3">
                             <div className="flex items-center justify-between">
                                 <h3 className="font-semibold text-gray-700 dark:text-gray-200 flex items-center gap-2">
@@ -382,34 +413,45 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                                         <table className="w-full text-sm">
                                             <thead className="bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
                                                 <tr>
-                                                    {previewColumns.map(col => (
-                                                        <th
-                                                            key={col}
-                                                            className={`px-4 py-2 text-left font-semibold text-gray-700 dark:text-gray-200 whitespace-nowrap ${anonymizedColumns[col] ? 'bg-orange-50 dark:bg-orange-900/20' : ''
-                                                                }`}
-                                                        >
-                                                            <div className="flex items-center gap-2">
-                                                                {col}
-                                                                {anonymizedColumns[col] && (
-                                                                    <Shield size={12} className="text-orange-500" />
-                                                                )}
-                                                            </div>
-                                                        </th>
-                                                    ))}
+                                                    {previewColumns.map(col => {
+                                                        const isCombined = resolveCombineRules(combineRules).some(r => r.outputName === col);
+                                                        return (
+                                                            <th
+                                                                key={col}
+                                                                className={`px-4 py-2 text-left font-semibold text-gray-700 dark:text-gray-200 whitespace-nowrap ${anonymizedColumns[col] ? 'bg-orange-50 dark:bg-orange-900/20' : ''
+                                                                    } ${isCombined ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}
+                                                            >
+                                                                <div className="flex items-center gap-2">
+                                                                    {col}
+                                                                    {anonymizedColumns[col] && (
+                                                                        <Shield size={12} className="text-orange-500" />
+                                                                    )}
+                                                                    {isCombined && (
+                                                                        <span className="text-[10px] px-1.5 py-0.5 bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 rounded-full font-medium">
+                                                                            combined
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </th>
+                                                        );
+                                                    })}
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                                                 {previewData.map((row, i) => (
                                                     <tr key={i} className="bg-white dark:bg-gray-800">
-                                                        {previewColumns.map(col => (
-                                                            <td
-                                                                key={`${i}-${col}`}
-                                                                className={`px-4 py-2 text-gray-600 dark:text-gray-300 whitespace-nowrap ${anonymizedColumns[col] ? 'bg-orange-50/50 dark:bg-orange-900/10 font-mono text-orange-700 dark:text-orange-300' : ''
-                                                                    }`}
-                                                            >
-                                                                {row[col] ?? '-'}
-                                                            </td>
-                                                        ))}
+                                                        {previewColumns.map(col => {
+                                                            const isCombined = resolveCombineRules(combineRules).some(r => r.outputName === col);
+                                                            return (
+                                                                <td
+                                                                    key={`${i}-${col}`}
+                                                                    className={`px-4 py-2 text-gray-600 dark:text-gray-300 whitespace-nowrap ${anonymizedColumns[col] ? 'bg-orange-50/50 dark:bg-orange-900/10 font-mono text-orange-700 dark:text-orange-300' : ''
+                                                                        } ${isCombined ? 'bg-blue-50/50 dark:bg-blue-900/10' : ''}`}
+                                                                >
+                                                                    {row[col] ?? '-'}
+                                                                </td>
+                                                            );
+                                                        })}
                                                     </tr>
                                                 ))}
                                             </tbody>
@@ -424,13 +466,19 @@ export function AnonymizePanel({ data, columns, smartTypes, isOpen, onClose, onD
                 {/* Footer */}
                 <div className="border-t border-gray-200 dark:border-gray-700 px-6 py-4 flex items-center justify-between gap-4 bg-gray-50 dark:bg-gray-900/50">
                     <div className="text-sm text-gray-500 dark:text-gray-400">
-                        {hasAnonymization ? (
-                            <span className="flex items-center gap-2">
+                        {hasTransformations ? (
+                            <span className="flex items-center gap-2 flex-wrap">
                                 <Check size={16} className="text-green-500" />
-                                {Object.keys(anonymizedColumns).length} column{Object.keys(anonymizedColumns).length > 1 ? 's' : ''} will be anonymized
+                                {hasAnonymization && (
+                                    <span>{Object.keys(anonymizedColumns).length} column{Object.keys(anonymizedColumns).length > 1 ? 's' : ''} will be anonymized</span>
+                                )}
+                                {hasAnonymization && hasCombineRules && <span className="text-gray-300 dark:text-gray-600">|</span>}
+                                {hasCombineRules && (
+                                    <span>{resolveCombineRules(combineRules).length} combine rule{resolveCombineRules(combineRules).length > 1 ? 's' : ''} applied</span>
+                                )}
                             </span>
                         ) : (
-                            <span>No columns selected for anonymization</span>
+                            <span>No transformations selected</span>
                         )}
                     </div>
 
