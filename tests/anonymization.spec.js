@@ -167,7 +167,7 @@ test.describe('CSV Anonymization Feature', () => {
         await page.getByRole('button', { name: /^Download CSV$/i }).click();
         const download = await downloadPromise;
 
-        expect(download.suggestedFilename()).toBe('filtered_data.csv');
+        expect(download.suggestedFilename()).toBe('guests_filtered.csv');
     });
 
     test('should show combine columns section in anonymize panel', async ({ page }) => {

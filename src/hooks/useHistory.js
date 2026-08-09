@@ -80,6 +80,15 @@ export function useHistory({ onRestore, onSkip, onInfo } = {}) {
         setHistoryIndex(-1);
     }, []);
 
+    /** Re-points entries at a renamed table so undo/redo keep working after rename. */
+    const remapTableName = useCallback((oldName, newName) => {
+        setHistory((prev) =>
+            prev.map((entry) =>
+                entry.tableName === oldName ? { ...entry, tableName: newName } : entry
+            )
+        );
+    }, []);
+
     return {
         history,
         historyIndex,
@@ -89,5 +98,6 @@ export function useHistory({ onRestore, onSkip, onInfo } = {}) {
         undo,
         redo,
         clearHistory,
+        remapTableName,
     };
 }

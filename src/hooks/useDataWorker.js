@@ -75,3 +75,10 @@ export function useDataWorker() {
 
 /** Row count at which filter runs off the main thread. */
 export const WORKER_FILTER_THRESHOLD = 25_000;
+
+/**
+ * Combined input rows across joined tables at which the join runs off the main
+ * thread. Lower than the filter threshold because joins also build a hash index
+ * and can materialize up to MAX_JOIN_RESULT_ROWS rows.
+ */
+export const WORKER_JOIN_THRESHOLD = 10_000;

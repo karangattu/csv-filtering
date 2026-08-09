@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useDeferredValue, useEffect, useRef } from 'react';
 import { applyFilter, performJoin, detectSmartColumnTypes } from '../lib/utils';
 import { MAX_JOIN_RESULT_ROWS } from '../lib/memory';
-import { useDataWorker, WORKER_FILTER_THRESHOLD } from './useDataWorker';
+import { useDataWorker, WORKER_FILTER_THRESHOLD, WORKER_JOIN_THRESHOLD } from './useDataWorker';
 
 const EMPTY_JOINED = {
     data: [],
@@ -40,16 +40,40 @@ export function useJoinedData({
     const { run: runWorker } = useDataWorker();
     const joinTruncateToastRef = useRef(null);
     const filterRequestIdRef = useRef(0);
+    const joinRequestIdRef = useRef(0);
     const [workerFilteredData, setWorkerFilteredData] = useState(null);
     const [isFiltering, setIsFiltering] = useState(false);
     const [filterError, setFilterError] = useState(null);
+    const [workerJoinedData, setWorkerJoinedData] = useState(null);
+    const [isJoining, setIsJoining] = useState(false);
 
-    const joinedData = useMemo(() => {
+    const joinsActive = joins.length > 0 && tableNames.length >= 2;
+
+    // Combined input size across tables referenced by joins; drives the worker decision
+    const joinInputRows = useMemo(() => {
+        if (!joinsActive) return 0;
+        const involved = new Set();
+        joins.forEach((join) => {
+            involved.add(join.leftTable);
+            involved.add(join.rightTable);
+        });
+        let total = 0;
+        involved.forEach((name) => {
+            total += tables[name]?.data?.length || 0;
+        });
+        return total;
+    }, [joinsActive, joins, tables]);
+
+    const useWorkerJoin = joinsActive && joinInputRows >= WORKER_JOIN_THRESHOLD;
+
+    // Sync path: no joins, small joins, or single-table view
+    const syncJoinedData = useMemo(() => {
         if (!tableNames || tableNames.length === 0) {
             return { ...EMPTY_JOINED };
         }
 
-        if (joins.length > 0 && tableNames.length >= 2) {
+        if (joinsActive) {
+            if (useWorkerJoin) return null; // handled off the main thread
             try {
                 const result = performJoin(tables, joins, tableAliases);
                 return {
@@ -77,7 +101,58 @@ export function useJoinedData({
         }
 
         return { ...EMPTY_JOINED };
-    }, [tables, joins, activeTable, tableNames, tableAliases]);
+    }, [tables, joins, activeTable, tableNames, tableAliases, joinsActive, useWorkerJoin]);
+
+    // Worker path for large joins
+    useEffect(() => {
+        if (!useWorkerJoin) {
+            setWorkerJoinedData(null);
+            setIsJoining(false);
+            return;
+        }
+
+        const requestId = ++joinRequestIdRef.current;
+        setIsJoining(true);
+        let cancelled = false;
+
+        const run = async () => {
+            try {
+                const result = await runWorker('join', { tables, joins, tableAliases });
+                if (!cancelled && joinRequestIdRef.current === requestId) {
+                    setWorkerJoinedData(result);
+                }
+            } catch {
+                if (!cancelled && joinRequestIdRef.current === requestId) {
+                    try {
+                        const result = performJoin(tables, joins, tableAliases);
+                        setWorkerJoinedData({
+                            ...result,
+                            smartTypes: detectSmartColumnTypes(result.data),
+                        });
+                    } catch (err) {
+                        console.error('Join failed:', err);
+                        setWorkerJoinedData({
+                            ...EMPTY_JOINED,
+                            error: err?.message || 'Join failed',
+                        });
+                    }
+                }
+            } finally {
+                if (!cancelled && joinRequestIdRef.current === requestId) {
+                    setIsJoining(false);
+                }
+            }
+        };
+
+        run();
+        return () => {
+            cancelled = true;
+        };
+    }, [useWorkerJoin, tables, joins, tableAliases, runWorker]);
+
+    const joinedData = useWorkerJoin
+        ? (workerJoinedData ?? { ...EMPTY_JOINED })
+        : syncJoinedData;
 
     // Surface join truncation / failures once per join config change
     useEffect(() => {
@@ -286,6 +361,7 @@ export function useJoinedData({
         joinedData,
         filteredData,
         isFiltering,
+        isJoining,
         filterError,
         allColumnsWithTables,
         allTypesWithTables,

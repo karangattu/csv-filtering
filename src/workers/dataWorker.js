@@ -5,7 +5,7 @@
  * Note: postMessage still structured-clones the payload. Callers should only use this
  * when the main-thread freeze cost outweighs the clone cost (medium-large tables).
  */
-import { applyFilter, performJoin } from '../lib/utils.js';
+import { applyFilter, performJoin, detectSmartColumnTypes } from '../lib/utils.js';
 
 self.onmessage = (event) => {
     const { id, type, payload } = event.data || {};
@@ -23,7 +23,9 @@ self.onmessage = (event) => {
         if (type === 'join') {
             const { tables, joins, tableAliases } = payload;
             const result = performJoin(tables, joins, tableAliases);
-            self.postMessage({ id, ok: true, type, result });
+            // Smart-type detection is O(rows x cols); keep it off the main thread too
+            const smartTypes = detectSmartColumnTypes(result.data);
+            self.postMessage({ id, ok: true, type, result: { ...result, smartTypes } });
             return;
         }
 

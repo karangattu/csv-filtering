@@ -217,8 +217,8 @@ test.describe('Column Management Features', () => {
         // Verify frozen indicator shows
         await expect(page.getByText(/1 column frozen/i)).toBeVisible();
 
-        // Click clear to unfreeze all
-        await page.getByRole('button', { name: /Clear/i }).last().click();
+        // Click "Unfreeze All" inside the still-open columns dropdown
+        await page.getByRole('button', { name: /Unfreeze all columns/i }).first().click();
         await page.waitForTimeout(200);
 
         // Frozen indicator should be gone

@@ -62,4 +62,29 @@ describe('useHistory', () => {
         expect(result.current.canUndo).toBe(false);
         expect(result.current.history).toEqual([]);
     });
+
+    it('remapTableName retargets entries so undo still restores the renamed table', () => {
+        const restored = [];
+        const { result } = renderHook(() =>
+            useHistory({
+                onRestore: (table, data) => restored.push({ table, data }),
+            })
+        );
+
+        const oldData = [{ v: 1 }];
+        const newData = [{ v: 2 }];
+
+        act(() => {
+            result.current.saveToHistory('old_name', oldData, newData, 'clean');
+            result.current.remapTableName('old_name', 'new_name');
+        });
+
+        expect(result.current.history[0].tableName).toBe('new_name');
+
+        act(() => {
+            result.current.undo();
+        });
+
+        expect(restored[0]).toEqual({ table: 'new_name', data: oldData });
+    });
 });

@@ -1,10 +1,36 @@
-import React from 'react';
-import { Database, X, Plus, Link } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Database, X, Plus, Link, Pencil } from 'lucide-react';
 
-export function TableManager({ tables, activeTable, onSelectTable, onRemoveTable, onAddTable, onOpenJoinConfig }) {
+export function TableManager({ tables, activeTable, onSelectTable, onRemoveTable, onRenameTable, onAddTable, onOpenJoinConfig }) {
     const tableNames = Object.keys(tables);
+    const [editingName, setEditingName] = useState(null);
+    const [draft, setDraft] = useState('');
+    const inputRef = useRef(null);
+
+    useEffect(() => {
+        if (editingName !== null) {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+        }
+    }, [editingName]);
 
     if (tableNames.length === 0) return null;
+
+    const startEditing = (name) => {
+        setEditingName(name);
+        setDraft(name);
+    };
+
+    const commitEditing = () => {
+        if (editingName !== null && draft.trim() && draft.trim() !== editingName) {
+            onRenameTable?.(editingName, draft);
+        }
+        setEditingName(null);
+    };
+
+    const cancelEditing = () => {
+        setEditingName(null);
+    };
 
     return (
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 transition-colors" role="region" aria-label="Loaded tables management">
@@ -48,16 +74,49 @@ export function TableManager({ tables, activeTable, onSelectTable, onRemoveTable
                         aria-selected={activeTable === name}
                         tabIndex={activeTable === name ? 0 : -1}
                     >
-                        <button
-                            onClick={() => onSelectTable(name)}
-                            className="flex items-center gap-2"
-                            aria-label={`Select table ${name}`}
-                        >
-                            <span className="font-medium text-sm">{name}</span>
-                            <span className="text-xs text-gray-500 dark:text-gray-400">
-                                ({tables[name].data.length} rows)
-                            </span>
-                        </button>
+                        {editingName === name ? (
+                            <input
+                                ref={inputRef}
+                                value={draft}
+                                onChange={(e) => setDraft(e.target.value)}
+                                onBlur={commitEditing}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitEditing();
+                                    } else if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        cancelEditing();
+                                    }
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="font-medium text-sm bg-white dark:bg-gray-900 border border-blue-400 dark:border-blue-500 rounded px-1.5 py-0.5 w-36 text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-400"
+                                aria-label={`Rename table ${name}`}
+                            />
+                        ) : (
+                            <button
+                                onClick={() => onSelectTable(name)}
+                                onDoubleClick={() => startEditing(name)}
+                                className="flex items-center gap-2"
+                                aria-label={`Select table ${name}`}
+                                title={`${name} (double-click to rename)`}
+                            >
+                                <span className="font-medium text-sm">{name}</span>
+                                <span className="text-xs text-gray-500 dark:text-gray-400">
+                                    ({tables[name].data.length} rows)
+                                </span>
+                            </button>
+                        )}
+                        {editingName !== name && (
+                            <button
+                                onClick={(e) => { e.stopPropagation(); startEditing(name); }}
+                                className="p-0.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded transition-colors"
+                                title={`Rename ${name}`}
+                                aria-label={`Rename table ${name}`}
+                            >
+                                <Pencil size={12} aria-hidden="true" />
+                            </button>
+                        )}
                         {tableNames.length > 1 && (
                             <button
                                 onClick={(e) => { e.stopPropagation(); onRemoveTable(name); }}

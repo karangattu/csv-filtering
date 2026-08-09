@@ -13,12 +13,14 @@ import { PivotTable } from './components/PivotTable';
 import { AnonymizePanel } from './components/AnonymizePanel';
 import { DecodePanel } from './components/DecodePanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { useFilter } from './hooks/useFilter';
 import { useDarkMode } from './hooks/useDarkMode';
 import { ToastProvider, useToast } from './hooks/useToast';
 import { useTables } from './hooks/useTables';
 import { useHistory } from './hooks/useHistory';
 import { useJoinedData } from './hooks/useJoinedData';
+import { saveSession, loadSession, clearSession, estimateSessionBytes, SESSION_SAVE_MAX_BYTES } from './lib/session';
 import { cn } from './lib/utils';
 import {
     Filter,
@@ -40,6 +42,8 @@ function AppContent() {
     const [isJoinConfigOpen, setIsJoinConfigOpen] = useState(false);
     const [isCaseSensitive, setIsCaseSensitive] = useState(false);
     const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+    const [showClearConfirm, setShowClearConfirm] = useState(false);
+    const [sessionRestored, setSessionRestored] = useState(false);
 
     const [isStatsOpen, setIsStatsOpen] = useState(false);
     const [isQualityPanelOpen, setIsQualityPanelOpen] = useState(false);
@@ -65,7 +69,9 @@ function AppContent() {
         hasData,
         addTable,
         removeTable,
+        renameTable,
         updateTableData,
+        hydrateTables,
         clearAllTables,
     } = useTables();
 
@@ -90,7 +96,7 @@ function AppContent() {
         [toast]
     );
 
-    const { canUndo, canRedo, saveToHistory, undo, redo, clearHistory } = useHistory({
+    const { canUndo, canRedo, saveToHistory, undo, redo, clearHistory, remapTableName } = useHistory({
         onRestore,
         onSkip: onSkipHistory,
         onInfo: onHistoryInfo,
@@ -114,6 +120,7 @@ function AppContent() {
         joinedData,
         filteredData,
         isFiltering,
+        isJoining,
         allColumnsWithTables,
         allTypesWithTables,
         columnUniqueValues,
@@ -137,6 +144,7 @@ function AppContent() {
 
     const handleConfirmLeave = useCallback(() => {
         setShowLeaveConfirm(false);
+        clearSession().catch(() => {});
         const handler = popstateHandlerRef.current;
         if (handler) {
             window.removeEventListener('popstate', handler);
@@ -192,17 +200,64 @@ function AppContent() {
         return () => window.removeEventListener('popstate', handlePopState);
     }, []);
 
+    // Restore the previous session once on mount
     useEffect(() => {
-        if (!showLeaveConfirm) return;
-        const handleKeyDown = (event) => {
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                setShowLeaveConfirm(false);
-            }
+        let cancelled = false;
+        loadSession()
+            .then((snapshot) => {
+                if (cancelled || !snapshot) return;
+                if (hydrateTables(snapshot)) {
+                    if (snapshot.filterTree) setFilterTree(snapshot.filterTree);
+                    if (typeof snapshot.isCaseSensitive === 'boolean') {
+                        setIsCaseSensitive(snapshot.isCaseSensitive);
+                    }
+                    toast.info('Restored your previous session.');
+                }
+            })
+            .catch((err) => {
+                console.warn('Session restore failed:', err);
+            })
+            .finally(() => {
+                if (!cancelled) setSessionRestored(true);
+            });
+        return () => {
+            cancelled = true;
         };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [showLeaveConfirm]);
+    }, [hydrateTables, setFilterTree, toast]);
+
+    // Persist the session (debounced) whenever the workspace changes
+    useEffect(() => {
+        if (!sessionRestored) return undefined;
+        const timer = setTimeout(() => {
+            if (!hasData) {
+                clearSession().catch(() => {});
+                return;
+            }
+            if (estimateSessionBytes(tables) > SESSION_SAVE_MAX_BYTES) {
+                console.warn('Session too large to persist; skipping save.');
+                return;
+            }
+            saveSession({
+                tables,
+                activeTable,
+                joins,
+                tableAliases,
+                filterTree,
+                isCaseSensitive,
+                savedAt: Date.now(),
+            }).catch((err) => console.warn('Session save failed:', err));
+        }, 800);
+        return () => clearTimeout(timer);
+    }, [
+        sessionRestored,
+        hasData,
+        tables,
+        activeTable,
+        joins,
+        tableAliases,
+        filterTree,
+        isCaseSensitive,
+    ]);
 
     useEffect(() => {
         const onError = (event) => {
@@ -226,16 +281,38 @@ function AppContent() {
 
     const handleDataLoaded = useCallback(
         (newData, tableName) => {
-            addTable(newData, tableName);
+            const finalName = addTable(newData, tableName);
+            if (finalName !== tableName) {
+                toast.info(`A table named "${tableName}" already exists — uploaded as "${finalName}".`);
+            }
         },
-        [addTable]
+        [addTable, toast]
     );
 
     const handleClearAll = useCallback(() => {
         clearAllTables();
         clearHistory();
+        clearSession().catch(() => {});
         setFilterTree({ id: 'root', type: 'group', logic: 'AND', children: [] });
+        setShowClearConfirm(false);
     }, [clearAllTables, clearHistory, setFilterTree]);
+
+    const handleRenameTable = useCallback(
+        (oldName, newName) => {
+            const result = renameTable(oldName, newName);
+            if (!result.ok) {
+                if (result.reason === 'exists') {
+                    toast.warning(`A table named "${result.name}" already exists.`);
+                } else if (result.reason === 'invalid') {
+                    toast.warning('Table names must contain at least one letter or number.');
+                }
+                return;
+            }
+            remapTableName(oldName, result.name);
+            toast.success(`Renamed "${oldName}" to "${result.name}".`);
+        },
+        [renameTable, remapTableName, toast]
+    );
 
     const handleCleaningApply = useCallback(
         (cleanedData) => {
@@ -248,26 +325,28 @@ function AppContent() {
     );
 
     const handleDownload = useCallback(
-        (dataToDownload = filteredData, filename = 'filtered_data.csv') => {
+        (dataToDownload = filteredData, filename) => {
             if (dataToDownload.length === 0) {
                 toast.warning('No data to download');
                 return;
             }
 
+            const finalName =
+                filename || (activeTable ? `${activeTable}_filtered.csv` : 'filtered_data.csv');
             const csv = Papa.unparse(dataToDownload);
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.setAttribute('download', filename);
+            link.setAttribute('download', finalName);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
             URL.revokeObjectURL(url);
 
-            toast.success(`Downloaded ${dataToDownload.length} rows to ${filename}`);
+            toast.success(`Downloaded ${dataToDownload.length} rows to ${finalName}`);
         },
-        [filteredData, toast]
+        [filteredData, toast, activeTable]
     );
 
     const handleAnonymizedDownload = useCallback(
@@ -370,6 +449,7 @@ function AppContent() {
                             activeTable={activeTable}
                             onSelectTable={setActiveTable}
                             onRemoveTable={removeTable}
+                            onRenameTable={handleRenameTable}
                             onAddTable={() => setIsAddingTable(true)}
                             onOpenJoinConfig={() => setIsJoinConfigOpen(true)}
                         />
@@ -431,7 +511,7 @@ function AppContent() {
 
                         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                             <button
-                                onClick={handleClearAll}
+                                onClick={() => setShowClearConfirm(true)}
                                 className="text-sm text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 underline transition-colors"
                             >
                                 ← Clear all tables
@@ -552,7 +632,9 @@ function AppContent() {
                                         Match Case
                                     </button>
                                     <div className="text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 px-3 py-1 rounded border border-gray-200 dark:border-gray-700">
-                                        {isFiltering ? (
+                                        {isJoining ? (
+                                            <span className="text-blue-600 dark:text-blue-400">Joining…</span>
+                                        ) : isFiltering ? (
                                             <span className="text-blue-600 dark:text-blue-400">Filtering…</span>
                                         ) : (
                                             <>
@@ -617,43 +699,29 @@ function AppContent() {
             </main>
 
             {showLeaveConfirm && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 animate-in fade-in duration-200"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="leave-confirm-title"
+                <ConfirmDialog
+                    title="Leave this page?"
+                    confirmLabel="Leave"
+                    cancelLabel="Stay"
+                    onConfirm={handleConfirmLeave}
+                    onCancel={handleStayOnPage}
                 >
-                    <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-md mx-4 overflow-hidden animate-in zoom-in-95 duration-200">
-                        <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-                            <h2
-                                id="leave-confirm-title"
-                                className="text-lg font-semibold text-gray-800 dark:text-gray-100"
-                            >
-                                Leave this page?
-                            </h2>
-                        </div>
-                        <div className="px-6 py-4 text-sm text-gray-600 dark:text-gray-300 space-y-2">
-                            <p>Going back will clear your current tables, joins, and filters.</p>
-                            <p>Do you want to stay and keep your progress?</p>
-                        </div>
-                        <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-end gap-3">
-                            <button
-                                type="button"
-                                onClick={handleStayOnPage}
-                                className="px-4 py-2 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors"
-                            >
-                                Stay
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleConfirmLeave}
-                                className="px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 transition-colors"
-                            >
-                                Leave
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                    <p>Going back will clear your current tables, joins, and filters.</p>
+                    <p>Do you want to stay and keep your progress?</p>
+                </ConfirmDialog>
+            )}
+
+            {showClearConfirm && (
+                <ConfirmDialog
+                    title="Clear all tables?"
+                    confirmLabel="Clear all"
+                    cancelLabel="Keep tables"
+                    onConfirm={handleClearAll}
+                    onCancel={() => setShowClearConfirm(false)}
+                >
+                    <p>This removes every loaded table, all joins, filters, and undo history.</p>
+                    <p>Download anything you need first — this cannot be undone.</p>
+                </ConfirmDialog>
             )}
         </div>
     );
