@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Eye, Search, Pin, GripVertical } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Eye, Search, Pin, GripVertical, Filter } from 'lucide-react';
 import { SmartColumnBadge, TypeBadge } from './SmartColumnBadge';
+import { ColumnFilterDropdown } from './ColumnFilterDropdown';
 
 export function DataTable({ data, types, smartTypes = {} }) {
     const [currentPage, setCurrentPage] = useState(1);
@@ -10,6 +11,10 @@ export function DataTable({ data, types, smartTypes = {} }) {
 
     // Sorting state
     const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
+
+    // Column Filters state (Excel-style checklist per column)
+    const [columnFilters, setColumnFilters] = useState({});
+    const [openFilterColumn, setOpenFilterColumn] = useState(null);
 
     // Column Visibility state
     const [visibleColumns, setVisibleColumns] = useState([]);
@@ -28,10 +33,34 @@ export function DataTable({ data, types, smartTypes = {} }) {
         return Object.keys(data[0]);
     }, [data]);
 
+    // Distinct values per column for Excel checklist
+    const columnDistinctValues = useMemo(() => {
+        if (!data || data.length === 0) return {};
+        const map = {};
+        allColumns.forEach(col => {
+            const counts = new Map();
+            for (let i = 0; i < data.length; i++) {
+                const raw = data[i][col];
+                const label = raw === null || raw === undefined || raw === '' ? '(Blanks)' : String(raw);
+                counts.set(label, (counts.get(label) || 0) + 1);
+            }
+            map[col] = Array.from(counts.entries())
+                .map(([label, count]) => ({ value: label, label, count }))
+                .sort((a, b) => {
+                    if (a.label === '(Blanks)') return 1;
+                    if (b.label === '(Blanks)') return -1;
+                    const aNum = Number(a.label);
+                    const bNum = Number(b.label);
+                    if (!isNaN(aNum) && !isNaN(bNum)) return aNum - bNum;
+                    return a.label.localeCompare(b.label);
+                });
+        });
+        return map;
+    }, [data, allColumns]);
+
     // Ordered columns based on user reordering and frozen columns
     const orderedColumns = useMemo(() => {
         if (columnOrder.length === 0) return allColumns;
-        // Ensure all columns are in the order array
         const orderSet = new Set(columnOrder);
         const newCols = allColumns.filter(col => !orderSet.has(col));
         return [...columnOrder.filter(col => allColumns.includes(col)), ...newCols];
@@ -59,6 +88,8 @@ export function DataTable({ data, types, smartTypes = {} }) {
         setSortConfig({ key: null, direction: 'asc' });
         setSearchTerm('');
         setColumnSearchTerm('');
+        setColumnFilters({});
+        setOpenFilterColumn(null);
     }, [data, allColumns]);
 
     // Toggle column freeze
@@ -100,21 +131,39 @@ export function DataTable({ data, types, smartTypes = {} }) {
         setDraggedColumn(null);
     }, [draggedColumn]);
 
+    // 0. Column Filter Checklists
+    const columnFilteredData = useMemo(() => {
+        if (!data || data.length === 0) return [];
+        const activeFilters = Object.entries(columnFilters).filter(([_, set]) => set instanceof Set);
+        if (activeFilters.length === 0) return data;
+
+        return data.filter(row => {
+            for (const [col, allowedSet] of activeFilters) {
+                const rawVal = row[col];
+                const normalizedVal = rawVal === null || rawVal === undefined || rawVal === '' ? '(Blanks)' : String(rawVal);
+                if (!allowedSet.has(normalizedVal) && !allowedSet.has(rawVal)) {
+                    return false;
+                }
+            }
+            return true;
+        });
+    }, [data, columnFilters]);
+
     // 1. Search Filtering
     const searchedData = useMemo(() => {
-        if (!data || data.length === 0) return [];
-        if (!searchTerm) return data;
+        if (columnFilteredData.length === 0) return [];
+        if (!searchTerm) return columnFilteredData;
 
         const term = isCaseSensitiveSearch ? searchTerm : searchTerm.toLowerCase();
 
-        return data.filter(row =>
+        return columnFilteredData.filter(row =>
             Object.values(row).some(val => {
                 const rowVal = String(val ?? '');
                 const finalRowVal = isCaseSensitiveSearch ? rowVal : rowVal.toLowerCase();
                 return finalRowVal.includes(term);
             })
         );
-    }, [data, searchTerm, isCaseSensitiveSearch]);
+    }, [columnFilteredData, searchTerm, isCaseSensitiveSearch]);
 
     // 2. Sorting
     const sortedData = useMemo(() => {
@@ -341,6 +390,23 @@ export function DataTable({ data, types, smartTypes = {} }) {
                 </div>
             </div>
 
+            {/* Active Column Filters Indicator */}
+            {Object.keys(columnFilters).some(k => columnFilters[k] instanceof Set) && (
+                <div className="flex items-center gap-2 text-xs text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800">
+                    <Filter size={12} aria-hidden="true" />
+                    <span>
+                        {Object.values(columnFilters).filter(v => v instanceof Set).length} column filter(s) active
+                    </span>
+                    <button 
+                        onClick={() => setColumnFilters({})} 
+                        className="ml-auto text-blue-600 dark:text-blue-400 font-medium hover:underline"
+                        aria-label="Clear all column filters"
+                    >
+                        Clear column filters
+                    </button>
+                </div>
+            )}
+
             {/* Frozen columns indicator */}
             {frozenColumns.length > 0 && (
                 <div className="flex items-center gap-2 text-xs text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/20 px-3 py-1.5 rounded-lg border border-orange-200 dark:border-orange-800">
@@ -363,10 +429,11 @@ export function DataTable({ data, types, smartTypes = {} }) {
                         <tr>
                             {displayColumns.map((col, colIndex) => {
                                 const isFrozen = frozenColumns.includes(col);
+                                const isColumnFiltered = columnFilters[col] instanceof Set;
                                 return (
                                     <th
                                         key={col}
-                                        className={`px-6 py-3 font-semibold whitespace-nowrap cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors group select-none bg-gray-50 dark:bg-gray-900 ${
+                                        className={`px-4 py-3 font-semibold whitespace-nowrap cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors group select-none bg-gray-50 dark:bg-gray-900 relative ${
                                             isFrozen ? 'sticky left-0 z-20 border-r-2 border-orange-300 dark:border-orange-600' : ''
                                         }`}
                                         style={isFrozen ? { left: colIndex * 150 + 'px' } : undefined}
@@ -379,7 +446,7 @@ export function DataTable({ data, types, smartTypes = {} }) {
                                     >
                                         <div className="flex items-center gap-2">
                                             {isFrozen && <Pin size={10} className="text-orange-500" aria-hidden="true" />}
-                                            <span className="truncate max-w-[150px]" title={col}>{col}</span>
+                                            <span className="truncate max-w-[140px]" title={col}>{col}</span>
                                             {smartTypes[col]?.smartType ? (
                                                 <SmartColumnBadge
                                                     smartType={smartTypes[col].smartType}
@@ -389,6 +456,26 @@ export function DataTable({ data, types, smartTypes = {} }) {
                                             ) : types[col] ? (
                                                 <TypeBadge type={types[col]} />
                                             ) : null}
+
+                                            {/* Column Filter Icon Button */}
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setOpenFilterColumn(openFilterColumn === col ? null : col);
+                                                }}
+                                                className={`p-1 rounded transition-colors ${
+                                                    isColumnFiltered
+                                                        ? 'text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-900/50'
+                                                        : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 opacity-0 group-hover:opacity-100'
+                                                }`}
+                                                title={`Filter ${col}`}
+                                                aria-label={`Filter ${col}`}
+                                                data-testid={`column-filter-${col}`}
+                                            >
+                                                <Filter size={12} />
+                                            </button>
+
                                             <span className="text-gray-400" aria-hidden="true">
                                                 {sortConfig.key === col ? (
                                                     sortConfig.direction === 'asc' ? <ArrowUp size={14} className="text-blue-600" /> : <ArrowDown size={14} className="text-blue-600" />
@@ -397,6 +484,26 @@ export function DataTable({ data, types, smartTypes = {} }) {
                                                 )}
                                             </span>
                                         </div>
+
+                                        {openFilterColumn === col && (
+                                            <ColumnFilterDropdown
+                                                column={col}
+                                                distinctValues={columnDistinctValues[col] || []}
+                                                selectedValues={columnFilters[col]}
+                                                sortDirection={sortConfig.key === col ? sortConfig.direction : null}
+                                                onApply={(newSet) => setColumnFilters(prev => {
+                                                    const next = { ...prev };
+                                                    if (newSet instanceof Set) {
+                                                        next[col] = newSet;
+                                                    } else {
+                                                        delete next[col];
+                                                    }
+                                                    return next;
+                                                })}
+                                                onSort={(dir) => setSortConfig({ key: col, direction: dir })}
+                                                onClose={() => setOpenFilterColumn(null)}
+                                            />
+                                        )}
                                     </th>
                                 );
                             })}

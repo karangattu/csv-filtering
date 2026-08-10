@@ -12,6 +12,8 @@ import { DataCleaningPanel } from './components/DataCleaningPanel';
 import { PivotTable } from './components/PivotTable';
 import { AnonymizePanel } from './components/AnonymizePanel';
 import { DecodePanel } from './components/DecodePanel';
+import { CalculatedColumnModal } from './components/CalculatedColumnModal';
+import { ExportDropdown } from './components/ExportDropdown';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { useFilter } from './hooks/useFilter';
@@ -21,6 +23,7 @@ import { useTables } from './hooks/useTables';
 import { useHistory } from './hooks/useHistory';
 import { useJoinedData } from './hooks/useJoinedData';
 import { saveSession, loadSession, clearSession, estimateSessionBytes, SESSION_SAVE_MAX_BYTES } from './lib/session';
+import { evaluateFormulaOnDataset } from './lib/formulaEvaluator';
 import { cn } from './lib/utils';
 import {
     Filter,
@@ -34,6 +37,7 @@ import {
     Undo2,
     Redo2,
     Unlock,
+    Calculator,
 } from 'lucide-react';
 import Papa from 'papaparse';
 
@@ -50,6 +54,7 @@ function AppContent() {
     const [isCleaningPanelOpen, setIsCleaningPanelOpen] = useState(false);
     const [isAnonymizePanelOpen, setIsAnonymizePanelOpen] = useState(false);
     const [isDecodePanelOpen, setIsDecodePanelOpen] = useState(false);
+    const [isCalcColumnOpen, setIsCalcColumnOpen] = useState(false);
 
     const { filterTree, addCondition, addGroup, removeNode, updateNode, setFilterTree } = useFilter();
     const { theme, toggleTheme } = useDarkMode();
@@ -375,6 +380,19 @@ function AppContent() {
         [handleDownload, activeTable]
     );
 
+    const handleCalculatedColumnApply = useCallback(
+        (newColName, formula) => {
+            if (!activeTable || !tables[activeTable]) return;
+            const currentData = tables[activeTable].data;
+            const updatedData = evaluateFormulaOnDataset(formula, currentData, newColName);
+            saveToHistory(activeTable, currentData, updatedData, 'Calculated Column');
+            updateTableData(activeTable, updatedData);
+            setIsCalcColumnOpen(false);
+            toast.success(`Added calculated column "${newColName}"`);
+        },
+        [activeTable, tables, saveToHistory, updateTableData, toast]
+    );
+
     return (
         <div
             className={`min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col font-sans text-gray-900 dark:text-gray-100 transition-colors duration-300`}
@@ -486,6 +504,16 @@ function AppContent() {
                             />
                         </ErrorBoundary>
 
+                        <ErrorBoundary compact title="Calculated column modal crashed" resetKeys={[isCalcColumnOpen]}>
+                            <CalculatedColumnModal
+                                isOpen={isCalcColumnOpen}
+                                onClose={() => setIsCalcColumnOpen(false)}
+                                columns={joinedData.columns}
+                                data={joinedData.data}
+                                onApply={handleCalculatedColumnApply}
+                            />
+                        </ErrorBoundary>
+
                         <ErrorBoundary compact title="Anonymize panel crashed" resetKeys={[isAnonymizePanelOpen]}>
                             <AnonymizePanel
                                 data={filteredData}
@@ -525,6 +553,14 @@ function AppContent() {
                                 )}
 
                                 <button
+                                    onClick={() => setIsCalcColumnOpen(true)}
+                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-lg text-xs font-medium hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors"
+                                >
+                                    <Calculator size={14} />
+                                    Add Column
+                                </button>
+
+                                <button
                                     onClick={() => setIsQualityPanelOpen(true)}
                                     className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded-lg text-xs font-medium hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-colors"
                                 >
@@ -561,14 +597,12 @@ function AppContent() {
                                     </button>
                                 </div>
 
-                                <button
-                                    onClick={() => handleDownload()}
-                                    disabled={filteredData.length === 0}
-                                    className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                    <Download size={18} />
-                                    Download CSV
-                                </button>
+                                <ExportDropdown
+                                    data={filteredData}
+                                    activeTable={activeTable}
+                                    tables={tables}
+                                    onSuccess={(msg) => toast.success(msg)}
+                                />
 
                                 <button
                                     onClick={() => setIsAnonymizePanelOpen(true)}
