@@ -65,7 +65,7 @@ export function DecodePanel({ data, columns, smartTypes, isOpen, onClose, onAppl
             return newRow;
         });
 
-        onApply(decodedData, selectedColumn);
+        onApply(decodedData, selectedColumn, decodeKey);
         onClose();
     };
 

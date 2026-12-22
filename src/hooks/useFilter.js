@@ -1,5 +1,4 @@
 import { useState, useCallback } from 'react';
-import { v4 as uuidv4 } from 'uuid'; // We need uuid, I forgot to install it. I'll use simple random string for now.
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
 
@@ -41,14 +40,45 @@ export function useFilter(initialData) {
         setFilterTree(prev => modifyNode(prev, nodeId, updates));
     };
 
+    /**
+     * Narrows results to one field, replacing any top-level conditions on it.
+     * Used by "click to filter" in the overview and charts.
+     */
+    const setFieldFilter = useCallback((field, conditions) => {
+        setFilterTree(prev => withFieldFilter(prev, field, conditions));
+    }, []);
+
+    const clearFilters = useCallback(() => {
+        setFilterTree(prev => ({ ...prev, logic: 'AND', children: [] }));
+    }, []);
+
     return {
         filterTree,
+        setFieldFilter,
+        clearFilters,
         addCondition,
         addGroup,
         removeNode,
         updateNode,
         setFilterTree
     };
+}
+
+export function withFieldFilter(root, field, conditions) {
+    const added = conditions.map(({ operator, value = '' }) => ({
+        id: generateId(),
+        type: 'condition',
+        field,
+        operator,
+        value
+    }));
+    const kept = root.children.filter(child => child.type === 'group' || child.field !== field);
+
+    // Under OR, appending would widen the results, so nest the existing conditions.
+    const existing = root.logic === 'OR' && kept.length > 1
+        ? [{ id: generateId(), type: 'group', logic: 'OR', children: kept }]
+        : kept;
+    return { ...root, logic: 'AND', children: [...existing, ...added] };
 }
 
 // Helpers for recursive immutable updates

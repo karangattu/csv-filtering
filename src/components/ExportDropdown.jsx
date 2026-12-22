@@ -103,6 +103,9 @@ export function ExportDropdown({
                     <div className="px-3 py-1.5 text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
                         Export Formats
                     </div>
+                    <p className="px-3 pb-1.5 text-xs text-gray-500 dark:text-gray-400">
+                        Saves the {data.length.toLocaleString()} rows you are viewing.
+                    </p>
 
                     <button
                         type="button"

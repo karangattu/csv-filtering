@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openTool } from './helpers';
 import path from 'path';
 import fs from 'fs';
 
@@ -33,7 +34,7 @@ test.describe('Undo/Redo Feature', () => {
         await page.waitForSelector('table');
 
         // Open data cleaning panel
-        await page.getByRole('button', { name: /Clean Data/i }).click();
+        await openTool(page, /Clean Data/i);
         await page.waitForSelector('[role="dialog"]');
 
         // Select a column and operation
@@ -59,7 +60,7 @@ test.describe('Undo/Redo Feature', () => {
         await expect(page.locator('td').filter({ hasText: 'Tom' }).first()).toBeVisible();
 
         // Open data cleaning panel
-        await page.getByRole('button', { name: /Clean Data/i }).click();
+        await openTool(page, /Clean Data/i);
         await page.waitForSelector('[role="dialog"]');
 
         // Apply UPPERCASE to name column
@@ -108,7 +109,7 @@ test.describe('Accessibility Features', () => {
         await page.waitForSelector('table');
 
         // Open anonymize panel
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
 
         // Verify dialog role
         const dialog = page.locator('[role="dialog"]');
@@ -121,7 +122,7 @@ test.describe('Accessibility Features', () => {
         await page.waitForSelector('table');
 
         // Open anonymize panel
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
         await expect(page.locator('[role="dialog"]')).toBeVisible();
 
         // Press Escape
@@ -137,7 +138,7 @@ test.describe('Accessibility Features', () => {
         await page.waitForSelector('table');
 
         // Open data quality panel
-        await page.getByRole('button', { name: /Data Quality/i }).click();
+        await openTool(page, /Data Quality/i);
         await expect(page.locator('[role="dialog"]')).toBeVisible();
 
         // Tab through elements - focus should stay within modal
@@ -379,7 +380,7 @@ test.describe('Data Cleaning Panel Accessibility', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Clean Data/i }).click();
+        await openTool(page, /Clean Data/i);
 
         const dialog = page.locator('[role="dialog"]');
         await expect(dialog).toBeVisible();
@@ -391,7 +392,7 @@ test.describe('Data Cleaning Panel Accessibility', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Clean Data/i }).click();
+        await openTool(page, /Clean Data/i);
 
         const closeButton = page.getByRole('button', { name: /Close data cleaning panel/i });
         await expect(closeButton).toBeVisible();
@@ -401,7 +402,7 @@ test.describe('Data Cleaning Panel Accessibility', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Clean Data/i }).click();
+        await openTool(page, /Clean Data/i);
         await expect(page.locator('[role="dialog"]')).toBeVisible();
 
         await page.keyboard.press('Escape');

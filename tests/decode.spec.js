@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openTool } from './helpers';
 import path from 'path';
 import fs from 'fs';
 
@@ -13,14 +14,15 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await expect(page.getByRole('button', { name: /Decode Column/i })).toBeVisible();
+        await page.getByRole('button', { name: 'Tools' }).click();
+        await expect(page.getByRole('menuitem', { name: /Decode Column/i })).toBeVisible();
     });
 
     test('should open decode panel when button is clicked', async ({ page }) => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Decode Column/i }).click();
+        await openTool(page, /Decode Column/i);
 
         await expect(page.getByText('Decode Ciphered Column')).toBeVisible();
         await expect(page.getByText('Reverse XOR cipher encoding to recover original values')).toBeVisible();
@@ -30,7 +32,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
         const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
@@ -44,7 +46,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
         const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
@@ -60,7 +62,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
         const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
 
         const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
@@ -75,7 +77,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
         const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
         await expect(modal).toBeVisible();
 
@@ -94,7 +96,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
         const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
 
         const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
@@ -121,7 +123,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.waitForSelector('table');
 
         // First, cipher encode the name column and download
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
         const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
 
         const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
@@ -144,7 +146,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
 
         // Cipher encode the name column, apply via download then manually decode
         // Use anonymize panel to encode first
-        await page.getByRole('button', { name: /Combine & Anonymize/i }).click();
+        await openTool(page, /Combine & Anonymize/i);
         const modal = page.getByRole('dialog', { name: /Combine & Anonymize/i });
 
         const nameCheckbox = modal.getByRole('checkbox', { name: /^name$/i });
@@ -164,7 +166,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Decode Column/i }).click();
+        await openTool(page, /Decode Column/i);
         const modal = page.getByRole('dialog', { name: /Decode Ciphered Column/i });
         await expect(modal).toBeVisible();
 
@@ -175,7 +177,7 @@ test.describe('Cipher Encode & Decode Feature', () => {
         await page.locator('input[type="file"]').setInputFiles(path.resolve('guests.csv'));
         await page.waitForSelector('table');
 
-        await page.getByRole('button', { name: /Decode Column/i }).click();
+        await openTool(page, /Decode Column/i);
         await expect(page.getByText('Decode Ciphered Column')).toBeVisible();
 
         await page.getByRole('button', { name: 'Cancel' }).click();

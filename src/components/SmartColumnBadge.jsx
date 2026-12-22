@@ -51,15 +51,15 @@ export function SmartColumnBadge({ smartType, validPercent, showValidation = tru
  */
 export function TypeBadge({ type }) {
     const config = {
-        number: { label: '#', color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20' },
-        date: { label: '📅', color: 'text-purple-600', bg: 'bg-purple-50 dark:bg-purple-900/20' },
-        string: { label: 'Aa', color: 'text-gray-500', bg: 'bg-gray-100 dark:bg-gray-800' }
+        number: { label: '#', title: 'Number', color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20' },
+        date: { label: '📅', title: 'Date', color: 'text-purple-600', bg: 'bg-purple-50 dark:bg-purple-900/20' },
+        string: { label: 'Aa', title: 'Text', color: 'text-gray-500', bg: 'bg-gray-100 dark:bg-gray-800' }
     };
 
     const typeConfig = config[type] || config.string;
 
     return (
-        <span className={`inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-bold ${typeConfig.bg} ${typeConfig.color}`}>
+        <span title={typeConfig.title} className={`inline-flex flex-shrink-0 items-center justify-center w-5 h-5 rounded text-[10px] font-bold ${typeConfig.bg} ${typeConfig.color}`}>
             {typeConfig.label}
         </span>
     );

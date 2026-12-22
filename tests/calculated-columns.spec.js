@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openTool } from './helpers';
 import path from 'path';
 import fs from 'fs';
 
@@ -19,13 +20,13 @@ test.describe('Calculated Columns Feature', () => {
     });
 
     test('should open calculated column modal and show presets', async ({ page }) => {
-        await page.getByRole('button', { name: /Add Column/i }).click();
+        await openTool(page, /Add Column/i);
         await expect(page.getByRole('dialog', { name: /Add Calculated Column/i })).toBeVisible();
         await expect(page.getByText('Preset Templates')).toBeVisible();
     });
 
     test('should add a calculated column with string formula and update table', async ({ page }) => {
-        await page.getByRole('button', { name: /Add Column/i }).click();
+        await openTool(page, /Add Column/i);
         await page.getByPlaceholder(/e\.g\. Total_Amount/i).fill('custom_label');
         await page.getByPlaceholder(/e\.g\. \[Price\] \* \[Quantity\]/i).fill('UPPER([name])');
 
@@ -40,7 +41,7 @@ test.describe('Calculated Columns Feature', () => {
     });
 
     test('should add a math calculated column and allow undo', async ({ page }) => {
-        await page.getByRole('button', { name: /Add Column/i }).click();
+        await openTool(page, /Add Column/i);
         await page.getByPlaceholder(/e\.g\. Total_Amount/i).fill('doubled_id');
         await page.getByPlaceholder(/e\.g\. \[Price\] \* \[Quantity\]/i).fill('[id] * 2');
 

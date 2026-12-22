@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Trash2, ChevronDown, X, Check } from 'lucide-react';
+import { isFilterNodeActive } from '../lib/utils';
 
 const OPERATORS_BY_TYPE = {
     string: [
@@ -21,6 +22,21 @@ const OPERATORS_BY_TYPE = {
         'is before', 'is after',
         'is empty', 'is not empty'
     ],
+};
+
+// Stored operator names stay unchanged so saved sessions keep working.
+const OPERATOR_LABELS = {
+    startswith: 'starts with',
+    endswith: 'ends with',
+    in: 'is any of',
+    'not in': 'is none of',
+    regexp: 'matches pattern (regex)',
+    '=': 'equals',
+    '≠': 'does not equal',
+    '<': 'is less than',
+    '>': 'is more than',
+    '≤': 'is at most',
+    '≥': 'is at least',
 };
 
 // Max unique values to show as dropdown (beyond this, use text input)
@@ -135,7 +151,7 @@ export function FilterCondition({ node, columns, types, updateNode, removeNode, 
     // Get unique values for the selected field
     const uniqueValues = useMemo(() => {
         if (!field || !columnUniqueValues[field]) return null;
-        const values = columnUniqueValues[field];
+        const values = columnUniqueValues[field].filter(value => value.trim() !== '');
         // Only show dropdown if reasonable number of unique values
         if (values.length > MAX_DROPDOWN_VALUES) return null;
         return values;
@@ -154,16 +170,17 @@ export function FilterCondition({ node, columns, types, updateNode, removeNode, 
         ['in', 'not in'].includes(operator);
 
     return (
-        <div className="flex items-center gap-2 mb-2 p-2 bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-700 shadow-sm animate-in fade-in zoom-in duration-200">
-            <div className="text-gray-400 dark:text-gray-500 text-sm font-medium w-16">Where</div>
+        <div className="flex flex-wrap items-center gap-2 my-1 p-2 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+            <div className="text-gray-400 dark:text-gray-500 text-sm font-medium px-1">Where</div>
 
             {/* Field Selector */}
             <select
                 className="border border-gray-300 dark:border-gray-600 rounded px-2 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                 value={field}
+                aria-label="Column to filter"
                 onChange={(e) => updateNode(node.id, { field: e.target.value, operator: operators[0], value: '' })}
             >
-                <option value="" disabled>Select field</option>
+                <option value="" disabled>Choose a column</option>
                 {columns.map(col => (
                     <option key={col} value={col}>{col}</option>
                 ))}
@@ -173,10 +190,11 @@ export function FilterCondition({ node, columns, types, updateNode, removeNode, 
             <select
                 className="border border-gray-300 dark:border-gray-600 rounded px-2 py-1 text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
                 value={operator}
+                aria-label="Comparison"
                 onChange={(e) => updateNode(node.id, { operator: e.target.value, value: '' })}
             >
                 {operators.map(op => (
-                    <option key={op} value={op}>{op}</option>
+                    <option key={op} value={op}>{OPERATOR_LABELS[op] || op}</option>
                 ))}
             </select>
 
@@ -201,7 +219,7 @@ export function FilterCondition({ node, columns, types, updateNode, removeNode, 
                                 <option value="">Select value...</option>
                                 {uniqueValues.map((val, idx) => (
                                     <option key={idx} value={val}>
-                                        {val === '' ? '(empty)' : val}
+                                        {val}
                                     </option>
                                 ))}
                             </select>
@@ -261,11 +279,18 @@ export function FilterCondition({ node, columns, types, updateNode, removeNode, 
                 </div>
             )}
 
+            {!isFilterNodeActive(node) && (
+                <span className="text-xs text-gray-500 dark:text-gray-400">
+                    {field ? 'Not applied until you add a value' : 'Not applied yet'}
+                </span>
+            )}
+
             {/* Remove Button */}
             <button
                 onClick={() => removeNode(node.id)}
                 className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded transition-colors"
                 title="Remove condition"
+                aria-label="Remove condition"
             >
                 <Trash2 size={16} />
             </button>

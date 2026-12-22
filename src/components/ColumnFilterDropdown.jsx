@@ -71,7 +71,7 @@ export function ColumnFilterDropdown({
     };
 
     const handleApply = () => {
-        if (localSelected.size === distinctValues.length) {
+        if (isAllSelected) {
             onApply(null); // No filter needed if all are selected
         } else {
             onApply(new Set(localSelected));

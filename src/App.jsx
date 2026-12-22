@@ -1,12 +1,15 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { FileUpload } from './components/FileUpload';
 import { DataTable } from './components/DataTable';
-import { FilterGroup } from './components/FilterGroup';
+import { FilterPanel } from './components/FilterPanel';
 import { ChartsView } from './components/ChartsView';
 import { ThemeToggle } from './components/ThemeToggle';
 import { TableManager } from './components/TableManager';
 import { JoinConfig } from './components/JoinConfig';
-import { ColumnStatistics } from './components/ColumnStatistics';
+import { OverviewPanel } from './components/OverviewPanel';
+import { ToolsMenu } from './components/ToolsMenu';
+import { GuideDialog } from './components/GuideDialog';
+import { WelcomeScreen } from './components/WelcomeScreen';
 import { DataQualityPanel } from './components/DataQualityPanel';
 import { DataCleaningPanel } from './components/DataCleaningPanel';
 import { PivotTable } from './components/PivotTable';
@@ -24,11 +27,15 @@ import { useHistory } from './hooks/useHistory';
 import { useJoinedData } from './hooks/useJoinedData';
 import { saveSession, loadSession, clearSession, estimateSessionBytes, SESSION_SAVE_MAX_BYTES } from './lib/session';
 import { evaluateFormulaOnDataset } from './lib/formulaEvaluator';
-import { cn } from './lib/utils';
+import { buildInsights, profileDataset } from './lib/insights';
+import { createSampleData, SAMPLE_TABLE_NAME } from './lib/sampleData';
+import { LARGE_TABLE_ROWS } from './lib/memory';
+import { cipherDecode, isCipherEncoded } from './lib/utils';
 import {
     Filter,
-    Download,
-    LayoutGrid,
+    BarChart3,
+    CircleHelp,
+    Lightbulb,
     Table as TableIcon,
     Grid3X3,
     Shield,
@@ -41,6 +48,13 @@ import {
 } from 'lucide-react';
 import Papa from 'papaparse';
 
+const VIEWS = [
+    { id: 'overview', label: 'Overview', icon: Lightbulb, hint: 'What is in this data' },
+    { id: 'table', label: 'Table', icon: TableIcon, hint: 'Browse, search, and sort rows' },
+    { id: 'charts', label: 'Charts', icon: BarChart3, hint: 'Compare groups and see trends' },
+    { id: 'pivot', label: 'Pivot', icon: Grid3X3, hint: 'Summarize one column by another' },
+];
+
 function AppContent() {
     const [activeTab, setActiveTab] = useState('table');
     const [isJoinConfigOpen, setIsJoinConfigOpen] = useState(false);
@@ -49,14 +63,16 @@ function AppContent() {
     const [showClearConfirm, setShowClearConfirm] = useState(false);
     const [sessionRestored, setSessionRestored] = useState(false);
 
-    const [isStatsOpen, setIsStatsOpen] = useState(false);
+    const [isGuideOpen, setIsGuideOpen] = useState(false);
+    const [tableView, setTableView] = useState({ rows: [], source: null });
     const [isQualityPanelOpen, setIsQualityPanelOpen] = useState(false);
     const [isCleaningPanelOpen, setIsCleaningPanelOpen] = useState(false);
     const [isAnonymizePanelOpen, setIsAnonymizePanelOpen] = useState(false);
     const [isDecodePanelOpen, setIsDecodePanelOpen] = useState(false);
     const [isCalcColumnOpen, setIsCalcColumnOpen] = useState(false);
 
-    const { filterTree, addCondition, addGroup, removeNode, updateNode, setFilterTree } = useFilter();
+    const { filterTree, addCondition, addGroup, removeNode, updateNode, setFilterTree, setFieldFilter, clearFilters } =
+        useFilter();
     const { theme, toggleTheme } = useDarkMode();
     const { toast } = useToast();
 
@@ -363,9 +379,17 @@ function AppContent() {
     );
 
     const handleDecodeApply = useCallback(
-        (decodedData) => {
+        (decodedRows, column, key) => {
             if (!activeTable || !tables[activeTable]) return;
-            saveToHistory(activeTable, tables[activeTable].data, decodedData, 'Decode Column');
+            const currentData = tables[activeTable].data;
+            // The panel only sees filtered rows; decode the whole table so hidden rows are kept.
+            const decodedData =
+                column in (currentData[0] || {})
+                    ? currentData.map((row) =>
+                          isCipherEncoded(row[column]) ? { ...row, [column]: cipherDecode(row[column], key) } : row
+                      )
+                    : decodedRows;
+            saveToHistory(activeTable, currentData, decodedData, 'Decode Column');
             updateTableData(activeTable, decodedData);
             toast.success('Column decoded successfully');
         },
@@ -393,6 +417,101 @@ function AppContent() {
         [activeTable, tables, saveToHistory, updateTableData, toast]
     );
 
+    const handleLoadSample = useCallback(() => {
+        handleDataLoaded(createSampleData(), SAMPLE_TABLE_NAME);
+        setActiveTab('overview');
+    }, [handleDataLoaded]);
+
+    const handleFilterFromView = useCallback(
+        (field, conditions) => {
+            setFieldFilter(field, conditions);
+            setActiveTab('table');
+        },
+        [setFieldFilter]
+    );
+
+    const handleInsightAction = useCallback(
+        (action) => {
+            if (action.type === 'clean') setIsCleaningPanelOpen(true);
+            else if (action.type === 'quality') setIsQualityPanelOpen(true);
+            else handleFilterFromView(action.field, action.conditions);
+        },
+        [handleFilterFromView]
+    );
+
+    const handleTableViewChange = useCallback((rows, source) => {
+        setTableView({ rows, source });
+    }, []);
+
+    // On the table view, export what is on screen, including search, sort, and column filters.
+    const exportData =
+        activeTab === 'table' && tableView.source === filteredData ? tableView.rows : filteredData;
+
+    // The headline is a nicety, so skip it when profiling would slow the table down.
+    const headlineInsights = useMemo(() => {
+        if (activeTab !== 'table' || filteredData.length > LARGE_TABLE_ROWS) return [];
+        return buildInsights(filteredData, profileDataset(filteredData, displayTypes));
+    }, [activeTab, filteredData, displayTypes]);
+
+    const hasNoRows = filteredData.length === 0;
+    const tools = [
+        {
+            id: 'clean',
+            label: 'Clean Data',
+            description: 'Remove duplicates, trim spaces, fix upper and lower case',
+            icon: Sparkles,
+            onSelect: () => setIsCleaningPanelOpen(true),
+        },
+        {
+            id: 'add-column',
+            label: 'Add Column',
+            description: 'Calculate a new column from existing ones',
+            icon: Calculator,
+            onSelect: () => setIsCalcColumnOpen(true),
+        },
+        {
+            id: 'quality',
+            label: 'Data Quality',
+            description: 'Check each column for blanks and unusual values',
+            icon: Shield,
+            onSelect: () => setIsQualityPanelOpen(true),
+            disabled: hasNoRows,
+        },
+        {
+            id: 'anonymize',
+            label: 'Combine & Anonymize',
+            description: 'Merge columns or hide personal details, then download',
+            icon: ShieldCheck,
+            onSelect: () => setIsAnonymizePanelOpen(true),
+            disabled: hasNoRows,
+        },
+        {
+            id: 'decode',
+            label: 'Decode Column',
+            description: 'Reverse cipher encoding with the original key',
+            icon: Unlock,
+            onSelect: () => setIsDecodePanelOpen(true),
+            disabled: hasNoRows,
+        },
+    ];
+
+    const guideTasks = [
+        { goal: 'Understand a new file', how: 'Overview lists what stands out and describes every column.', onStart: () => setActiveTab('overview') },
+        {
+            goal: 'Find specific rows',
+            how: 'Add filter conditions, or search across all columns in the table.',
+            onStart: () => {
+                setActiveTab('table');
+                addCondition(filterTree.id);
+            },
+        },
+        { goal: 'Compare groups or see a trend', how: 'Charts can count, total, or average. Select a bar to see its rows.', onStart: () => setActiveTab('charts') },
+        { goal: 'Summarize by two columns at once', how: 'Pivot shows, for example, revenue by region and month.', onStart: () => setActiveTab('pivot') },
+        { goal: 'Fix messy values or remove duplicates', how: 'Clean Data changes your table. You can undo it.', onStart: () => setIsCleaningPanelOpen(true) },
+        { goal: 'Combine two files', how: 'Add a second table, then use Configure Joins to match them on a shared column.', onStart: () => setIsAddingTable(true) },
+        { goal: 'Share without personal details', how: 'Combine & Anonymize masks or encodes columns before you download.', onStart: () => setIsAnonymizePanelOpen(true) },
+    ];
+
     return (
         <div
             className={`min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col font-sans text-gray-900 dark:text-gray-100 transition-colors duration-300`}
@@ -405,15 +524,15 @@ function AppContent() {
             </a>
 
             <header
-                className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-8 py-4 sticky top-0 z-10 transition-colors"
+                className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 sm:px-8 py-3 sticky top-0 z-30 transition-colors"
                 role="banner"
             >
                 <div className="max-w-7xl mx-auto flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                        <div className="bg-blue-600 p-2 rounded-lg shadow-lg shadow-blue-500/30" aria-hidden="true">
-                            <Filter className="text-white" size={24} />
+                        <div className="bg-blue-600 p-2 rounded-lg" aria-hidden="true">
+                            <Filter className="text-white" size={20} />
                         </div>
-                        <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-indigo-400">
+                        <h1 className="text-base sm:text-lg leading-tight font-bold text-gray-900 dark:text-gray-50">
                             Advanced CSV Filtering
                         </h1>
                     </div>
@@ -440,28 +559,37 @@ function AppContent() {
                                 </button>
                             </div>
                         )}
+                        <button
+                            type="button"
+                            onClick={() => setIsGuideOpen(true)}
+                            aria-label="Guide"
+                            className="flex items-center gap-1.5 px-2 sm:px-3 py-2 rounded-lg text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                        >
+                            <CircleHelp size={18} aria-hidden="true" />
+                            <span className="hidden sm:inline">Guide</span>
+                        </button>
                         <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
                     </div>
                 </div>
             </header>
 
-            <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto p-8 space-y-8" role="main">
-                {(!hasData || isAddingTable) && (
-                    <div className="max-w-2xl mx-auto mt-20 animate-in fade-in slide-in-from-bottom-5 duration-500">
-                        {isAddingTable && (
-                            <button
-                                onClick={() => setIsAddingTable(false)}
-                                className="mb-4 text-sm text-gray-500 hover:text-blue-600 underline"
-                            >
-                                ← Cancel
-                            </button>
-                        )}
+            <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6" role="main">
+                {!hasData && <WelcomeScreen onDataLoaded={handleDataLoaded} onLoadSample={handleLoadSample} />}
+
+                {hasData && isAddingTable && (
+                    <div className="max-w-2xl mx-auto mt-10">
+                        <button
+                            onClick={() => setIsAddingTable(false)}
+                            className="mb-4 text-sm text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 underline"
+                        >
+                            ← Cancel
+                        </button>
                         <FileUpload onDataLoaded={handleDataLoaded} />
                     </div>
                 )}
 
                 {hasData && !isAddingTable && (
-                    <div className="space-y-6 animate-in fade-in duration-500">
+                    <div className="space-y-4">
                         <TableManager
                             tables={tables}
                             activeTable={activeTable}
@@ -470,6 +598,7 @@ function AppContent() {
                             onRenameTable={handleRenameTable}
                             onAddTable={() => setIsAddingTable(true)}
                             onOpenJoinConfig={() => setIsJoinConfigOpen(true)}
+                            onClearAll={() => setShowClearConfirm(true)}
                         />
 
                         {isJoinConfigOpen && (
@@ -537,184 +666,102 @@ function AppContent() {
                             />
                         </ErrorBoundary>
 
-                        <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
-                            <button
-                                onClick={() => setShowClearConfirm(true)}
-                                className="text-sm text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 underline transition-colors"
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div
+                                className="flex items-center p-1 bg-gray-200/70 dark:bg-gray-800 rounded-lg overflow-x-auto max-w-full"
+                                role="group"
+                                aria-label="View"
                             >
-                                ← Clear all tables
-                            </button>
+                                {VIEWS.map(({ id, label, icon: Icon, hint }) => (
+                                    <button
+                                        key={id}
+                                        type="button"
+                                        onClick={() => setActiveTab(id)}
+                                        aria-pressed={activeTab === id}
+                                        title={hint}
+                                        className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${activeTab === id ? 'bg-white dark:bg-gray-700 text-blue-700 dark:text-blue-300 shadow-sm' : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'}`}
+                                    >
+                                        <Icon size={16} aria-hidden="true" /> {label}
+                                    </button>
+                                ))}
+                            </div>
 
-                            <div className="flex items-center gap-3 flex-wrap justify-center">
+                            <div className="flex flex-wrap items-center gap-3">
                                 {joins.length > 0 && (
                                     <div className="text-xs bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 px-3 py-1.5 rounded-full font-medium">
                                         {joins.length} join{joins.length > 1 ? 's' : ''} active
                                     </div>
                                 )}
-
-                                <button
-                                    onClick={() => setIsCalcColumnOpen(true)}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-lg text-xs font-medium hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors"
-                                >
-                                    <Calculator size={14} />
-                                    Add Column
-                                </button>
-
-                                <button
-                                    onClick={() => setIsQualityPanelOpen(true)}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 rounded-lg text-xs font-medium hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-colors"
-                                >
-                                    <Shield size={14} />
-                                    Data Quality
-                                </button>
-
-                                <button
-                                    onClick={() => setIsCleaningPanelOpen(true)}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300 rounded-lg text-xs font-medium hover:bg-violet-200 dark:hover:bg-violet-900/50 transition-colors"
-                                >
-                                    <Sparkles size={14} />
-                                    Clean Data
-                                </button>
-
-                                <div className="bg-white dark:bg-gray-800 p-1 rounded-lg border border-gray-200 dark:border-gray-700 flex items-center">
-                                    <button
-                                        onClick={() => setActiveTab('table')}
-                                        className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${activeTab === 'table' ? 'bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'}`}
-                                    >
-                                        <TableIcon size={16} /> Table
-                                    </button>
-                                    <button
-                                        onClick={() => setActiveTab('charts')}
-                                        className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${activeTab === 'charts' ? 'bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'}`}
-                                    >
-                                        <LayoutGrid size={16} /> Charts
-                                    </button>
-                                    <button
-                                        onClick={() => setActiveTab('pivot')}
-                                        className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${activeTab === 'pivot' ? 'bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'}`}
-                                    >
-                                        <Grid3X3 size={16} /> Pivot
-                                    </button>
-                                </div>
-
+                                <ToolsMenu tools={tools} />
                                 <ExportDropdown
-                                    data={filteredData}
+                                    data={exportData}
                                     activeTable={activeTable}
                                     tables={tables}
                                     onSuccess={(msg) => toast.success(msg)}
                                 />
-
-                                <button
-                                    onClick={() => setIsAnonymizePanelOpen(true)}
-                                    disabled={filteredData.length === 0}
-                                    className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white px-4 py-2 rounded-lg font-medium shadow-lg shadow-orange-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                    <ShieldCheck size={18} />
-                                    Combine & Anonymize
-                                </button>
-
-                                <button
-                                    onClick={() => setIsDecodePanelOpen(true)}
-                                    disabled={filteredData.length === 0}
-                                    className="flex items-center gap-2 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white px-4 py-2 rounded-lg font-medium shadow-lg shadow-violet-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                                >
-                                    <Unlock size={18} />
-                                    Decode Column
-                                </button>
                             </div>
                         </div>
 
-                        {activeTab === 'table' && (
-                            <ErrorBoundary
-                                compact
-                                title="Statistics crashed"
-                                resetKeys={[activeTable, filteredData.length]}
-                            >
-                                <ColumnStatistics
-                                    data={filteredData}
-                                    types={displayTypes}
-                                    isOpen={isStatsOpen}
-                                    onToggle={() => setIsStatsOpen(!isStatsOpen)}
-                                />
-                            </ErrorBoundary>
+                        <FilterPanel
+                            filterTree={filterTree}
+                            matchCount={filteredData.length}
+                            totalCount={joinedData.data.length}
+                            status={isJoining ? 'Joining…' : isFiltering ? 'Filtering…' : null}
+                            isCaseSensitive={isCaseSensitive}
+                            onToggleCaseSensitive={() => setIsCaseSensitive(!isCaseSensitive)}
+                            onClear={clearFilters}
+                            columns={displayColumns}
+                            types={displayTypes}
+                            addCondition={addCondition}
+                            addGroup={addGroup}
+                            removeNode={removeNode}
+                            updateNode={updateNode}
+                            columnUniqueValues={columnUniqueValues}
+                        />
+
+                        {headlineInsights.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 text-sm text-gray-600 dark:text-gray-300">
+                                <Lightbulb size={16} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                                <span>{headlineInsights[0].title}.</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('overview')}
+                                    className="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                                >
+                                    {headlineInsights.length > 1
+                                        ? `See ${headlineInsights.length - 1} more finding${headlineInsights.length > 2 ? 's' : ''}`
+                                        : 'See the overview'}
+                                </button>
+                            </div>
                         )}
 
-                        <section className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden transition-colors">
-                            <div className="bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700 px-6 py-4 flex items-center justify-between">
-                                <h2 className="font-semibold text-gray-700 dark:text-gray-200 flex items-center gap-2">
-                                    <Filter size={18} />
-                                    Filter Records
-                                </h2>
-                                <div className="flex items-center gap-4">
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsCaseSensitive(!isCaseSensitive)}
-                                        className={cn(
-                                            'text-xs px-2 py-1 rounded border transition-colors flex items-center gap-1.5 font-medium',
-                                            isCaseSensitive
-                                                ? 'bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-900/40 dark:border-blue-800 dark:text-blue-300'
-                                                : 'bg-white border-gray-200 text-gray-500 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-                                        )}
-                                        title="Match Case Sensitivity"
-                                    >
-                                        <div
-                                            className={cn(
-                                                'w-2 h-2 rounded-full',
-                                                isCaseSensitive ? 'bg-blue-500' : 'bg-gray-300 dark:bg-gray-600'
-                                            )}
-                                        />
-                                        Match Case
-                                    </button>
-                                    <div className="text-sm text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 px-3 py-1 rounded border border-gray-200 dark:border-gray-700">
-                                        {isJoining ? (
-                                            <span className="text-blue-600 dark:text-blue-400">Joining…</span>
-                                        ) : isFiltering ? (
-                                            <span className="text-blue-600 dark:text-blue-400">Filtering…</span>
-                                        ) : (
-                                            <>
-                                                <span className="font-semibold text-gray-800 dark:text-gray-100">
-                                                    {filteredData.length.toLocaleString()}
-                                                </span>{' '}
-                                                matches found
-                                            </>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="p-6">
-                                <FilterGroup
-                                    node={filterTree}
-                                    columns={displayColumns}
-                                    types={displayTypes}
-                                    addCondition={addCondition}
-                                    addGroup={addGroup}
-                                    removeNode={removeNode}
-                                    updateNode={updateNode}
-                                    columnUniqueValues={columnUniqueValues}
-                                />
-                            </div>
-                        </section>
-
-                        <section className="animate-in fade-in slide-in-from-bottom-2 duration-300">
+                        <section>
                             <ErrorBoundary
-                                title={
-                                    activeTab === 'table'
-                                        ? 'Table view crashed'
-                                        : activeTab === 'charts'
-                                          ? 'Charts view crashed'
-                                          : 'Pivot view crashed'
-                                }
+                                title={`${VIEWS.find((view) => view.id === activeTab)?.label} view crashed`}
                                 resetKeys={[activeTab, activeTable, filteredData.length]}
                                 message="Try switching views or adjusting filters. Your tables are still loaded."
                             >
-                                {activeTab === 'table' ? (
+                                {activeTab === 'overview' ? (
+                                    <OverviewPanel
+                                        data={filteredData}
+                                        types={displayTypes}
+                                        onFilter={handleFilterFromView}
+                                        onAction={handleInsightAction}
+                                    />
+                                ) : activeTab === 'table' ? (
                                     <DataTable
+                                        key={activeTable}
+                                        sourceData={joinedData.data}
+                                        onViewChange={handleTableViewChange}
+                                        onClearFilters={clearFilters}
                                         data={filteredData}
                                         types={displayTypes}
                                         smartTypes={joinedData.smartTypes}
                                     />
                                 ) : activeTab === 'charts' ? (
                                     <ChartsView
+                                        theme={theme}
+                                        onFilter={handleFilterFromView}
                                         data={filteredData}
                                         columns={joinedData.columns}
                                         types={displayTypes}
@@ -731,6 +778,14 @@ function AppContent() {
                     </div>
                 )}
             </main>
+
+            <footer className="max-w-7xl w-full mx-auto px-4 sm:px-8 py-4 text-xs text-gray-500 dark:text-gray-400">
+                Your data stays in this browser. Version {__APP_VERSION__}
+            </footer>
+
+            {isGuideOpen && (
+                <GuideDialog tasks={guideTasks} hasData={hasData} onClose={() => setIsGuideOpen(false)} />
+            )}
 
             {showLeaveConfirm && (
                 <ConfirmDialog

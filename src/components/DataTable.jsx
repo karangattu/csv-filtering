@@ -2,8 +2,13 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Eye, Search, Pin, GripVertical, Filter } from 'lucide-react';
 import { SmartColumnBadge, TypeBadge } from './SmartColumnBadge';
 import { ColumnFilterDropdown } from './ColumnFilterDropdown';
+import { isIdentifierColumn } from '../lib/insights';
 
-export function DataTable({ data, types, smartTypes = {} }) {
+/**
+ * sourceData is the table before filtering. Search, sort, and column filters
+ * reset when it changes, but survive edits to the filter builder.
+ */
+export function DataTable({ data, types, smartTypes = {}, sourceData = data, onViewChange, onClearFilters }) {
     const [currentPage, setCurrentPage] = useState(1);
     const [rowsPerPage, setRowsPerPage] = useState(50);
     const [searchTerm, setSearchTerm] = useState('');
@@ -80,17 +85,26 @@ export function DataTable({ data, types, smartTypes = {} }) {
         return orderedColumns.filter(col => col.toLowerCase().includes(term));
     }, [orderedColumns, columnSearchTerm]);
 
+    const columnKey = JSON.stringify(allColumns);
     useEffect(() => {
-        setVisibleColumns(allColumns);
-        setColumnOrder(allColumns);
+        const names = JSON.parse(columnKey);
+        if (names.length === 0) return; // no rows match right now; keep the layout
+        setVisibleColumns(names);
+        setColumnOrder(names);
         setFrozenColumns([]);
-        setCurrentPage(1);
+        setColumnSearchTerm('');
+    }, [columnKey]);
+
+    useEffect(() => {
         setSortConfig({ key: null, direction: 'asc' });
         setSearchTerm('');
-        setColumnSearchTerm('');
         setColumnFilters({});
         setOpenFilterColumn(null);
-    }, [data, allColumns]);
+    }, [sourceData]);
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [data, columnFilters]);
 
     // Toggle column freeze
     const toggleFreezeColumn = useCallback((col) => {
@@ -193,13 +207,18 @@ export function DataTable({ data, types, smartTypes = {} }) {
         return sortableItems;
     }, [searchedData, sortConfig]);
 
+    // Let the parent export exactly what is on screen
+    useEffect(() => {
+        onViewChange?.(sortedData, data);
+    }, [sortedData, data, onViewChange]);
+
     // 2.5 Column Sums (computed on sortedData which represents the full filtered/searched dataset)
     const columnSums = useMemo(() => {
         if (!sortedData || sortedData.length === 0 || !types) return {};
 
         const sums = {};
         allColumns.forEach(col => {
-            if (types[col] === 'number') {
+            if (types[col] === 'number' && !isIdentifierColumn(col)) {
                 const sum = sortedData.reduce((acc, row) => {
                     const val = Number(row[col]);
                     return acc + (isNaN(val) ? 0 : val);
@@ -214,8 +233,13 @@ export function DataTable({ data, types, smartTypes = {} }) {
 
     if (!data || data.length === 0) {
         return (
-            <div className="text-center py-10 text-gray-500 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
-                No results found.
+            <div className="text-center py-12 space-y-3 text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+                <p>No results. No rows match your filters.</p>
+                {onClearFilters && (
+                    <button type="button" onClick={onClearFilters} className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline">
+                        Remove all filters
+                    </button>
+                )}
             </div>
         );
     }
@@ -263,7 +287,8 @@ export function DataTable({ data, types, smartTypes = {} }) {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                         <input
                             type="text"
-                            placeholder="Quick search..."
+                            placeholder="Search all columns..."
+                            aria-label="Search all columns"
                             value={searchTerm}
                             onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
                             className="pl-9 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 outline-none w-full transition-all"
@@ -275,7 +300,9 @@ export function DataTable({ data, types, smartTypes = {} }) {
                             ? "bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-900/40 dark:border-blue-800 dark:text-blue-300"
                             : "bg-white border-gray-200 text-gray-500 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
                             }`}
-                        title="Match Case Sensitivity for Quick Search"
+                        title="Treat upper and lower case as different"
+                        aria-label="Case-sensitive search"
+                        aria-pressed={isCaseSensitiveSearch}
                     >
                         Aa
                     </button>
@@ -285,6 +312,7 @@ export function DataTable({ data, types, smartTypes = {} }) {
                     {/* Rows Per Page */}
                     <select
                         value={rowsPerPage}
+                        aria-label="Rows per page"
                         onChange={(e) => { setRowsPerPage(Number(e.target.value)); setCurrentPage(1); }}
                         className="px-3 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-700 dark:text-gray-200 outline-none focus:ring-2 focus:ring-blue-500"
                     >
@@ -425,7 +453,7 @@ export function DataTable({ data, types, smartTypes = {} }) {
             {/* Table Container - Fixed Height for Sticky Header */}
             <div className="relative rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm bg-white dark:bg-gray-800 max-h-[70vh] overflow-auto scrollbar-thin scrollbar-thumb-gray-300 dark:scrollbar-thumb-gray-600">
                 <table className="w-full text-sm text-left text-gray-600 dark:text-gray-300 relative" role="grid">
-                    <thead className="text-xs text-gray-700 dark:text-gray-200 uppercase bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 sticky top-0 z-10 shadow-sm">
+                    <thead className="text-xs text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 sticky top-0 z-10 shadow-sm">
                         <tr>
                             {displayColumns.map((col, colIndex) => {
                                 const isFrozen = frozenColumns.includes(col);
@@ -467,7 +495,7 @@ export function DataTable({ data, types, smartTypes = {} }) {
                                                 className={`p-1 rounded transition-colors ${
                                                     isColumnFiltered
                                                         ? 'text-blue-600 dark:text-blue-400 bg-blue-100 dark:bg-blue-900/50'
-                                                        : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 opacity-0 group-hover:opacity-100'
+                                                        : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-200'
                                                 }`}
                                                 title={`Filter ${col}`}
                                                 aria-label={`Filter ${col}`}
@@ -518,7 +546,7 @@ export function DataTable({ data, types, smartTypes = {} }) {
                                         return (
                                             <td 
                                                 key={`${i}-${col}`} 
-                                                className={`px-6 py-3 whitespace-nowrap ${
+                                                className={`px-4 py-2.5 whitespace-nowrap ${
                                                     isFrozen ? 'sticky left-0 bg-white dark:bg-gray-800 border-r-2 border-orange-300 dark:border-orange-600 z-10' : ''
                                                 }`}
                                                 style={isFrozen ? { left: colIndex * 150 + 'px' } : undefined}
@@ -534,7 +562,16 @@ export function DataTable({ data, types, smartTypes = {} }) {
                         ) : (
                             <tr>
                                 <td colSpan={displayColumns.length} className="px-6 py-10 text-center text-gray-500">
-                                    No matches found for "{searchTerm}"
+                                    <p className="mb-2">
+                                        {searchTerm ? `No rows contain "${searchTerm}".` : 'No rows match your column filters.'}
+                                    </p>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setSearchTerm(''); setColumnFilters({}); }}
+                                        className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                                    >
+                                        Show all rows
+                                    </button>
                                 </td>
                             </tr>
                         )}
@@ -547,18 +584,18 @@ export function DataTable({ data, types, smartTypes = {} }) {
                                 return (
                                     <td 
                                         key={`sum-${col}`} 
-                                        className={`px-6 py-3 whitespace-nowrap text-sm ${
+                                        className={`px-4 py-2.5 whitespace-nowrap text-sm ${
                                             isFrozen ? 'sticky left-0 bg-gray-100 dark:bg-gray-900 border-r-2 border-orange-300 dark:border-orange-600 z-10' : ''
                                         }`}
                                         style={isFrozen ? { left: colIndex * 150 + 'px' } : undefined}
                                     >
-                                        {types && types[col] === 'number' ? (
+                                        {col in columnSums ? (
                                             <div className="flex flex-col">
                                                 <span className="text-[10px] uppercase text-gray-500 font-normal">Sum</span>
                                                 <span>{columnSums[col]?.toLocaleString() ?? '-'}</span>
                                             </div>
                                         ) : (
-                                            <span className="text-gray-400 font-normal text-xs">-</span>
+                                            null
                                         )}
                                     </td>
                                 );
@@ -571,7 +608,7 @@ export function DataTable({ data, types, smartTypes = {} }) {
             {/* Pagination Controls */}
             <nav className="flex flex-col sm:flex-row items-center justify-between bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm gap-4" aria-label="Pagination">
                 <div className="text-sm text-gray-600 dark:text-gray-400" aria-live="polite">
-                    Showing <span className="font-semibold text-gray-900 dark:text-gray-100">{startIndex + 1}</span> to <span className="font-semibold text-gray-900 dark:text-gray-100">{Math.min(startIndex + rowsPerPage, sortedData.length)}</span> of <span className="font-semibold text-gray-900 dark:text-gray-100">{sortedData.length}</span> results
+                    Showing <span className="font-semibold text-gray-900 dark:text-gray-100">{sortedData.length === 0 ? 0 : startIndex + 1}</span> to <span className="font-semibold text-gray-900 dark:text-gray-100">{Math.min(startIndex + rowsPerPage, sortedData.length)}</span> of <span className="font-semibold text-gray-900 dark:text-gray-100">{sortedData.length.toLocaleString()}</span> rows
                 </div>
 
                 <div className="flex items-center gap-2">

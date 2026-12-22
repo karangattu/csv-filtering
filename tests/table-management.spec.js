@@ -111,7 +111,7 @@ test.describe('Clear all confirmation', () => {
     test('should ask for confirmation before clearing all tables', async ({ page }) => {
         await upload(page, GUESTS);
 
-        await page.getByText('← Clear all tables').click();
+        await page.getByRole('button', { name: 'Clear all tables' }).click();
         const dialog = page.getByRole('dialog', { name: 'Clear all tables?' });
         await expect(dialog).toBeVisible();
 
@@ -120,7 +120,7 @@ test.describe('Clear all confirmation', () => {
         await expect(page.locator('table')).toBeVisible();
 
         // Confirm clears everything
-        await page.getByText('← Clear all tables').click();
+        await page.getByRole('button', { name: 'Clear all tables' }).click();
         await page.getByRole('dialog', { name: 'Clear all tables?' })
             .getByRole('button', { name: 'Clear all' })
             .click();
@@ -195,7 +195,7 @@ test.describe('Session persistence', () => {
         await upload(page, GUESTS);
         await page.waitForTimeout(1500);
 
-        await page.getByText('← Clear all tables').click();
+        await page.getByRole('button', { name: 'Clear all tables' }).click();
         await page.getByRole('dialog', { name: 'Clear all tables?' })
             .getByRole('button', { name: 'Clear all' })
             .click();
