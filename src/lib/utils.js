@@ -165,19 +165,28 @@ export function detectColumnTypes(data) {
     return types;
 }
 
+/**
+ * Whether a filter node has enough information to be applied. Half-filled
+ * conditions (no column or no value yet) are ignored rather than matching nothing.
+ */
+export function isFilterNodeActive(node) {
+    if (node.type === 'group') return node.children.some(isFilterNodeActive);
+    if (!node.field) return false;
+    if (node.operator === 'is empty' || node.operator === 'is not empty') return true;
+    if (node.operator === 'is between') {
+        const [start = '', end = ''] = String(node.value ?? '').split('|');
+        return !isBlank(start) && !isBlank(end);
+    }
+    return !isBlank(node.value);
+}
+
 export function applyFilter(row, filterNode, isCaseSensitive = false) {
     if (filterNode.type === 'group') {
-        const { logic, children } = filterNode;
-        if (children.length === 0) return true;
+        const active = filterNode.children.filter(isFilterNodeActive);
+        if (active.length === 0) return true;
 
-        // Evaluate all children
-        const results = children.map(child => applyFilter(row, child, isCaseSensitive));
-
-        if (logic === 'AND') {
-            return results.every(r => r);
-        } else { // OR
-            return results.some(r => r);
-        }
+        const matches = (child) => applyFilter(row, child, isCaseSensitive);
+        return filterNode.logic === 'AND' ? active.every(matches) : active.some(matches);
     } else if (filterNode.type === 'condition') {
         const { field, operator, value } = filterNode;
         const rowValue = row[field];
@@ -513,6 +522,15 @@ export function performJoin(tables, joins, tableAliases = {}, options = {}) {
 // PREMIUM FEATURES - STATISTICAL FUNCTIONS
 // ============================================
 
+// Spreading a large column into Math.min/max overflows the call stack.
+function minOf(values) {
+    return values.reduce((a, b) => (b < a ? b : a), Infinity);
+}
+
+function maxOf(values) {
+    return values.reduce((a, b) => (b > a ? b : a), -Infinity);
+}
+
 /**
  * Calculate median of an array of numbers
  */
@@ -570,8 +588,8 @@ export function calculateColumnStats(data, column) {
 
     const sum = values.reduce((a, b) => a + b, 0);
     const mean = sum / values.length;
-    const min = Math.min(...values);
-    const max = Math.max(...values);
+    const min = minOf(values);
+    const max = maxOf(values);
     const median = calculateMedian(values);
     const mode = calculateMode(values);
     const stdDev = calculateStdDev(values, mean);
@@ -714,15 +732,15 @@ export function detectDataQuality(data, types) {
 // PREMIUM FEATURES - SMART TYPE DETECTION
 // ============================================
 
+// Checked in order, most specific first: the phone pattern also matches dates.
 const SMART_TYPE_PATTERNS = {
     email: /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
-    phone: /^[\+]?[(]?[0-9]{1,3}[)]?[-\s\.]?[(]?[0-9]{1,4}[)]?[-\s\.]?[0-9]{1,4}[-\s\.]?[0-9]{1,9}$/,
-    url: /^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})[\/\w \.-]*\/?$/i,
-    currency: /^[$€£¥₹]?\s?-?\d{1,3}(,\d{3})*(\.\d{1,2})?$|^-?\d+(\.\d{1,2})?\s?[$€£¥₹]?$/,
-    // Date formats: YYYY-MM-DD, MM/DD/YYYY, DD-MM-YYYY, with optional time HH:MM:SS AM/PM
     datetime: /^(\d{4}[-\/]\d{1,2}[-\/]\d{1,2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4})(\s+\d{1,2}:\d{2}(:\d{2})?\s*(AM|PM|am|pm)?)?$/,
     percentage: /^-?\d+(\.\d+)?%$/,
-    zipcode: /^\d{5}(-\d{4})?$|^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i
+    zipcode: /^\d{5}(-\d{4})?$|^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i,
+    phone: /^[\+]?[(]?[0-9]{1,3}[)]?[-\s\.]?[(]?[0-9]{1,4}[)]?[-\s\.]?[0-9]{1,4}[-\s\.]?[0-9]{1,9}$/,
+    url: /^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})[\/\w \.-]*\/?$/i,
+    currency: /^[$€£¥₹]?\s?-?\d{1,3}(,\d{3})*(\.\d{1,2})?$|^-?\d+(\.\d{1,2})?\s?[$€£¥₹]?$/
 };
 
 /**
@@ -732,6 +750,12 @@ export function detectSmartType(value) {
     if (value === null || value === undefined || value === '') return null;
 
     const str = String(value).trim();
+
+    // A bare number (id, quantity, price) isn't a currency, zip, or phone number,
+    // unless it is a whole number long enough to be a full phone number.
+    if (str !== '' && !isNaN(Number(str))) {
+        return /^\+?\d{10,15}$/.test(str) ? 'phone' : null;
+    }
 
     for (const [type, pattern] of Object.entries(SMART_TYPE_PATTERNS)) {
         if (pattern.test(str)) {
@@ -963,8 +987,8 @@ const AGGREGATION_FUNCTIONS = {
     sum: (values) => values.reduce((a, b) => a + b, 0),
     avg: (values) => values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0,
     count: (values) => values.length,
-    min: (values) => values.length ? Math.min(...values) : 0,
-    max: (values) => values.length ? Math.max(...values) : 0,
+    min: (values) => values.length ? minOf(values) : 0,
+    max: (values) => values.length ? maxOf(values) : 0,
     countDistinct: (values) => new Set(values).size
 };
 
